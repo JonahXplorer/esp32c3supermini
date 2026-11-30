@@ -17,8 +17,8 @@ static int64_t next_poll_us;
 #endif
 
 enum { SECONDARY_PAGE_SIZE = 360 };
-_Static_assert(UI_SIZE == SCREEN_SIZE, "Orbit geometry must match the panel");
-static home_screen_t *orbit_home;
+_Static_assert(UI_SIZE == SCREEN_SIZE, "Home geometry must match the panel");
+static home_screen_t *home_screen;
 
 typedef enum {
     PAGE_HOME, PAGE_SHADE, PAGE_SETTINGS, PAGE_MANUAL, PAGE_NETWORK, PAGE_VOLUME, PAGE_BRIGHTNESS, PAGE_SESSIONS, PAGE_COUNT
@@ -61,6 +61,10 @@ static lv_obj_t *voice_server_confirmation_title;
 static bool voice_server_pending_china;
 
 static page_t active_page;
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+static page_t shortcut_back = PAGE_SETTINGS;
+static lv_obj_t *shade_hangup;
+#endif
 static screen_action_t action;
 static screen_state_t displayed;
 static bool has_state;
@@ -141,7 +145,7 @@ static void show_page(page_t page)
     screen_set_hidden(pages[page], false);
     screen_set_hidden(home_grab, page == PAGE_HOME);
     lv_obj_set_y(pages[page], page_origin(page));
-    home_screen_set_visible(orbit_home, page == PAGE_HOME);
+    home_screen_set_visible(home_screen, page == PAGE_HOME);
     if (page == PAGE_SHADE) {
         lv_anim_t animation;
         lv_anim_init(&animation);
@@ -156,7 +160,15 @@ static void show_page(page_t page)
 
 static void navigate(lv_event_t *event)
 {
-    show_page((page_t)(uintptr_t)lv_event_get_user_data(event));
+    page_t target = (page_t)(uintptr_t)lv_event_get_user_data(event);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    if (target == PAGE_MANUAL || target == PAGE_NETWORK) {
+        shortcut_back = active_page == PAGE_SHADE ? PAGE_SHADE : PAGE_SETTINGS;
+    } else if (target == PAGE_SETTINGS && (active_page == PAGE_MANUAL || active_page == PAGE_NETWORK)) {
+        target = shortcut_back;
+    }
+#endif
+    show_page(target);
 }
 
 static void pull_down(lv_event_t *event)
@@ -426,7 +438,8 @@ static void build_servos(lv_obj_t *page)
     lv_obj_add_event_cb(light_button, light_clicked, LV_EVENT_CLICKED, NULL);
 }
 
-static void orbit_home_action(home_action_t selected, void *context)
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
+static void home_action(home_action_t selected, void *context)
 {
     (void)context;
     switch (selected) {
@@ -438,12 +451,30 @@ static void orbit_home_action(home_action_t selected, void *context)
     default: break;
     }
 }
+#else
+static bool can_hang_up(const sugarat_voice_view_t *voice)
+{
+    return voice->can_end && voice->phase != SUGARAT_VOICE_ENDING;
+}
+
+static void hang_up(lv_event_t *event)
+{
+    (void)event;
+    if (!can_hang_up(&displayed.voice)) return;
+    action = (screen_action_t){.kind = SCREEN_END_CALL};
+    show_page(PAGE_HOME);
+}
+#endif
 
 static void build_home(lv_obj_t *page)
 {
-    orbit_home = home_screen_create(page, orbit_home_action, NULL);
-    if (!orbit_home) return;
-    lv_obj_t *header = home_screen_header(orbit_home);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
+    home_screen = home_screen_create(page, home_action, NULL);
+#else
+    home_screen = home_screen_create(page, NULL, NULL);
+#endif
+    if (!home_screen) return;
+    lv_obj_t *header = home_screen_header(home_screen);
     lv_obj_add_flag(header, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_event_cb(header, pull_down, LV_EVENT_ALL, NULL);
 }
@@ -525,19 +556,57 @@ static void build_network(lv_obj_t *page)
     screen_set_hidden(voice_server_confirmation, true);
 }
 
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+static lv_obj_t *shade_tile(lv_obj_t *parent, int x, int y, const char *symbol,
+                            const char *name, bool destructive)
+{
+    lv_obj_t *tile = ui_button_create(parent, UI_SHADE_TILE_SIZE, UI_SHADE_TILE_SIZE, UI_DENSE_TOUCH_EXT);
+    lv_obj_align(tile, LV_ALIGN_TOP_MID, x, y);
+    lv_obj_set_style_radius(tile, UI_SHADE_TILE_RADIUS, 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(destructive ? UI_SHADE_END_TILE_RGB : UI_SHADE_TILE_RGB), 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(destructive ? UI_SHADE_END_PRESS_RGB : UI_SHADE_PRESSED_RGB),
+                              LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(tile, lv_color_hex(destructive ? UI_SHADE_END_EDGE_RGB : UI_SHADE_TILE_EDGE_RGB), 0);
+
+    lv_obj_t *badge = screen_surface(tile, UI_SHADE_ICON_SIZE, UI_SHADE_ICON_SIZE, LV_RADIUS_CIRCLE,
+                                     destructive ? UI_DANGER_FILL_RGB : UI_SHADE_ICON_BG_RGB);
+    lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, UI_SHADE_ICON_Y);
+    lv_obj_t *icon = screen_label(badge, symbol, &lv_font_montserrat_24,
+                                   destructive ? UI_DANGER_RGB : UI_SHADE_ICON_RGB);
+    lv_obj_center(icon);
+    lv_obj_t *label = screen_label(tile, name, &lv_font_montserrat_16, TEXT);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, UI_SHADE_LABEL_Y);
+    return tile;
+}
+#endif
+
 static void build_settings(void)
 {
     lv_obj_t *shade = pages[PAGE_SHADE];
     lv_obj_add_flag(shade, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(shade, dismiss_shade, LV_EVENT_GESTURE, NULL);
     lv_obj_t *title = screen_label(shade, "Control center", &lv_font_montserrat_24, TEXT);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 77);
     lv_obj_t *settings = menu_row(shade, 137, 58, LV_SYMBOL_SETTINGS, "Settings", LILAC);
-    lv_obj_add_event_cb(settings, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_SETTINGS);
     lv_obj_t *done = screen_button(shade, 90, 42, "Done", NULL);
     lv_obj_align(done, LV_ALIGN_TOP_MID, 0, 245);
     lv_obj_set_style_bg_color(done, lv_color_hex(PANEL), 0);
     lv_obj_add_event_cb(done, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_HOME);
+#else
+    lv_obj_remove_flag(shade, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UI_SHADE_TITLE_Y);
+    const int second_row = UI_SHADE_GRID_Y + UI_SHADE_TILE_STEP;
+    lv_obj_t *settings = shade_tile(shade, -UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, LV_SYMBOL_SETTINGS, "Settings", false);
+    lv_obj_t *quick_manual = shade_tile(shade, UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, LV_SYMBOL_SHUFFLE, "Servos", false);
+    lv_obj_add_event_cb(quick_manual, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_MANUAL);
+    lv_obj_t *quick_network = shade_tile(shade, -UI_SHADE_TILE_OFFSET, second_row, LV_SYMBOL_WIFI, "Network", false);
+    lv_obj_add_event_cb(quick_network, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_NETWORK);
+    shade_hangup = shade_tile(shade, UI_SHADE_TILE_OFFSET, second_row, LV_SYMBOL_CALL, "End call", true);
+    lv_obj_add_event_cb(shade_hangup, hang_up, LV_EVENT_CLICKED, NULL);
+    screen_mark_enabled(shade_hangup, false);
+#endif
+    lv_obj_add_event_cb(settings, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_SETTINGS);
 
     lv_obj_t *page = pages[PAGE_SETTINGS];
     build_header(page, "Settings", PAGE_SHADE);
@@ -576,7 +645,7 @@ esp_err_t screen_init(bool touch_ready)
         screen_set_hidden(pages[i], i != PAGE_HOME);
     }
     build_home(pages[PAGE_HOME]);
-    if (!orbit_home) return ESP_ERR_NO_MEM;
+    if (!home_screen) return ESP_ERR_NO_MEM;
     build_settings();
     build_servos(pages[PAGE_MANUAL]);
 
@@ -678,7 +747,12 @@ void screen_update(const screen_state_t *state)
     const unsigned playback = state->voice.speaking;
 #endif
     const home_snapshot_t home = home_presenter_snapshot(state, playback);
-    home_screen_update(orbit_home, &home);
+    home_screen_update(home_screen, &home);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    if (can_hang_up(&state->voice) != can_hang_up(&displayed.voice)) {
+        screen_mark_enabled(shade_hangup, can_hang_up(&state->voice));
+    }
+#endif
     if (!has_state || state->wifi_connected != displayed.wifi_connected ||
         state->wifi_setup_active != displayed.wifi_setup_active ||
         state->voice.can_end != displayed.voice.can_end || state->voice.phase != displayed.voice.phase ||

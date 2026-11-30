@@ -96,31 +96,48 @@
 #define UI_SERVO_SPEED_Y        230
 #define UI_SERVO_LIGHT_Y        288
 #define UI_ADJUSTMENT_H         56
-#define UI_CODE_ORBIT_GAP_DEG   30
 #define UI_SIZE                 360
 #define UI_BG_RGB               0x080D10
 #define UI_RADIUS               12
 #define UI_FONT_BODY            (&lv_font_montserrat_16)
 #define UI_FONT_TITLE           (&lv_font_montserrat_24)
-#define UI_STATUS_Y             29
-#define UI_HEADER_H             76
-#define UI_STATUS_X             90
-#define UI_BATTERY_LABEL_X      234
-#define UI_BRAND_Y              55
-#define UI_ORBIT_Y              76
-#define UI_ORBIT_SIZE           144
-#define UI_ORBIT_TITLE_Y        220
-#define UI_ORBIT_HINT_Y         252
-#define UI_HINT_W               240
-#define UI_CODE_Y               122
-#define UI_HANDLE_Y             17
-#define UI_ORBIT_BUTTON_Y       286
-#define UI_BUTTON_W             148
-#define UI_BUTTON_ICON_X        16
-#define UI_BUTTON_LABEL_X       47
-#define UI_BUTTON_LABEL_Y       15
-#define UI_RING_RADIUS          64
-#define UI_RING_INNER           49
-#define UI_RIPPLE_MIN           28
-#define UI_RIPPLE_SPAN          32
+#define UI_HEADER_H             72
+#define UI_HANDLE_Y             15
+#define UI_REACTOR_LIGHT_SIZE   208
+#define UI_REACTOR_LIGHT_ORIGIN ((UI_SIZE - UI_REACTOR_LIGHT_SIZE) / 2)
+#define UI_REACTOR_RING_SIZE    168
+#define UI_REACTOR_RING_ORIGIN  ((UI_SIZE - UI_REACTOR_RING_SIZE) / 2)
+/* Allow room for LVGL's invalidation border and the LCD's even-column alignment. */
+#define UI_REACTOR_DRAW_SIZE    (UI_REACTOR_LIGHT_SIZE + 4)
+#define UI_REACTOR_CORE_LISTEN  132
+#define UI_REACTOR_CORE_REPLY   182
+#define UI_REACTOR_RING_LISTEN  42
+#define UI_REACTOR_RING_REPLY   54
+#define UI_REACTOR_RING_PEAK    124
+#define UI_REACTOR_CORE_RISE_MS 300
+#define UI_REACTOR_CORE_EASE_MS 380
+#define UI_REACTOR_RING_RISE_MS 140
+#define UI_REACTOR_RING_EASE_MS 265
+#define UI_REACTOR_SHUTDOWN_MS  520
+#define UI_REACTOR_NOTICE_W     270
+#define UI_REACTOR_NOTICE_RGB   0x09141D
+#define UI_REACTOR_GRAB_RGB     0xC3D9E4
+#define UI_SHADE_TITLE_Y        62
+#define UI_SHADE_GRID_Y         101
+#define UI_SHADE_TILE_SIZE      104
+#define UI_SHADE_TILE_GAP       12
+#define UI_SHADE_TILE_STEP      (UI_SHADE_TILE_SIZE + UI_SHADE_TILE_GAP)
+#define UI_SHADE_TILE_OFFSET    (UI_SHADE_TILE_STEP / 2)
+#define UI_SHADE_TILE_RADIUS    18
+#define UI_SHADE_ICON_SIZE      44
+#define UI_SHADE_ICON_Y         15
+#define UI_SHADE_LABEL_Y        71
+#define UI_SHADE_TILE_RGB       0x101B25
+#define UI_SHADE_TILE_EDGE_RGB  0x263847
+#define UI_SHADE_PRESSED_RGB    0x22394B
+#define UI_SHADE_ICON_BG_RGB    0x1B2C3A
+#define UI_SHADE_ICON_RGB       0x9ADAF7
+#define UI_SHADE_END_TILE_RGB   0x261A23
+#define UI_SHADE_END_EDGE_RGB   0x5B3240
+#define UI_SHADE_END_PRESS_RGB  0x532C3A
 #endif

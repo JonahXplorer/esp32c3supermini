@@ -75,6 +75,20 @@ home_snapshot_t home_presenter_snapshot(const screen_state_t *state, unsigned pl
     if (phase == SUGARAT_VOICE_ACTIVATE || phase == SUGARAT_VOICE_BIND_AGENT) {
         result.hint = sugarat_voice_server_host(state->settings.voice_china);
     }
+    result.show_notice = phase == SUGARAT_VOICE_SETUP || phase == SUGARAT_VOICE_PLATFORM_RETRYING ||
+                         phase == SUGARAT_VOICE_ACTIVATE || phase == SUGARAT_VOICE_BIND_AGENT ||
+                         phase == SUGARAT_VOICE_ERROR || phase == SUGARAT_VOICE_NO_SESSION;
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    result.call_active = phase == SUGARAT_VOICE_IN_CALL || phase == SUGARAT_VOICE_OPENING ||
+                         (phase == SUGARAT_VOICE_RECONNECTING && state->voice.can_end);
+    if (phase == SUGARAT_VOICE_READY) result.hint = "Say Jarvis to wake";
+    if (phase == SUGARAT_VOICE_SETUP && !state->wifi_setup_active) {
+        result.hint = "Swipe down and open Network";
+    }
+    if (phase == SUGARAT_VOICE_NO_SESSION) {
+        result.hint = "Open Sessions in Settings";
+    }
+#endif
     result.action_enabled = action_enabled(state, result.action);
     return result;
 }

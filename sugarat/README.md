@@ -1,6 +1,6 @@
 # Sugarat Button 舵机遥控与 Jarvis 对话
 
-独立 ESP32-S3 固件。主屏采用 360×360 原生 Orbit 布局，显示设备状态和当前可用的主操作。点击顶部或下拉打开控制中心，从 `Settings → Manual control` 进入舵机页。点 `Position A` 或 `Position B` 切换目标，拖动 `B angle` 或 `Travel time / 90°` 滑块调节角度或速度。达到目标设定后松手，界面会等接收端确认。B 点以 5° 为步长，位于 B 点时立即移动，位于 A 点时下次切到 B 点生效。速度显示为 90° 行程的估计用时，向右滑更快。ESP32-C3 的 GPIO4 实体按键使用同一组设定，屏幕会同步接收板回报的状态。
+独立 ESP32-S3 固件。360×360 主屏使用 Sugarat Reactor 主控原图。收音时核心常亮，内圈随音量微微变化，播放回复时再亮一层，通话结束时慢慢熄灭。说 **Jarvis** 开始通话。点击顶部或下拉打开控制中心，可以结束通话、从 `Manual control` 进入舵机页，或从 `Network` 进入配网。点 `Position A` 或 `Position B` 切换目标，拖动 `B angle` 或 `Travel time / 90°` 滑块调节角度或速度。达到目标设定后松手，界面会等接收端确认。B 点以 5° 为步长，位于 B 点时立即移动，位于 A 点时下次切到 B 点生效。速度显示为 90° 行程的估计用时，向右滑更快。ESP32-C3 的 GPIO4 实体按键使用同一组设定，屏幕会同步接收板回报的状态。
 
 | 项目 | 设置 |
 | --- | --- |
@@ -24,17 +24,18 @@
 - 首次启动时连接 `Sugarat-Jarvis-XXXX` 热点，通过 Agent Link 配网页设置 2.4 GHz Wi-Fi。Sugarat 按当前 Wi-Fi 信道发送 ESP-NOW。C3 失联后轮询本机地区配置允许的信道，收到已配对 Sugarat 的数据后锁定该信道。舵机页显示 `Finding receiver...` 或已连上的信道。配网热点仍使用信道 6。
 - 在 `Settings → Network → Voice server` 选择 `Overseas` 或 `China`，确认后设备会重启。未保存环境选择时默认使用海外。两边独立保存设备绑定，共用 Wi-Fi 设置。
 - 国内和海外均使用 `product_id=37`（`PulseSyncCluster`）申请激活码。从旧产品升级时，板子会用原设备 SN 重新申请激活码。若出现 `deviceAlreadyBound`，请在当前平台核对旧设备记录的产品 ID，处理旧绑定后再认领。
-- Jarvis 页显示六位激活码时，在屏幕提示的平台认领设备并绑定支持语音的 Agent。`Say “Jarvis”` 表示可以唤醒。[海外平台](https://bot.sugarat.ai) · [国内平台](https://bot.deotaland.cn)
+- 首页显示六位激活码时，在屏幕提示的平台认领设备并绑定支持语音的 Agent。完成绑定后可用 **Jarvis** 唤醒。[海外平台](https://bot.sugarat.ai) · [国内平台](https://bot.deotaland.cn)
 - 说 **Jarvis** 后接着说话。设备通过 ESP-SR 的单麦 AFE 在本地做语音活动和 WakeNet 检测，唤醒后缓冲最多约 8 秒语音，Agent Link 的 Realtime 会话就绪后才发送。通话使用已绑定 Agent 的最近一个会话，没有会话时会尝试创建。
-- Realtime 回复从 Sugarat 扬声器播放。播放期间上传静音，播放结束后恢复真实麦克风。点 Jarvis 页的 `End call` 结束通话，设备回到唤醒待机。
-- 主屏接入现有 16 个设备状态。通话保持 `Listening`，播放只切换中央动效。动效使用局部刷新，离开主屏即暂停。音量、亮度、会话和国内外切换都在 `Settings` 中。
+- Realtime 回复从 Sugarat 扬声器播放。播放期间上传静音，播放结束后恢复真实麦克风。下拉并点击 `End call`，设备回到首页并恢复唤醒待机。
+- 控制中心的四宫格提供设置、舵机、网络和挂断。待机时挂断置灰，向上滑可关闭控制中心。
+- 主屏接入现有 16 个设备状态。反应炉动效先在 PSRAM 合成完整的局部画面，再连续送屏。离开首页时暂停动效。音量、亮度、会话和国内外切换都在 `Settings` 中。
 
 ## 源码结构
 
 | 路径 | 职责 |
 | --- | --- |
 | `main/` | ESP-NOW 遥控、LVGL 页面及圆屏和触摸适配 |
-| `main/ui/` | 两款圆屏共用的 Orbit 状态映射、主题和按钮组件 |
+| `main/ui/` | 圆屏首页、状态映射、主题和按钮组件 |
 | `components/sugarat_board/` | Sugarat 电源键、屏幕、触摸、I2S 麦克风和扬声器 |
 | `components/sugarat_voice/` | Jarvis 模型、Realtime 会话和播放队列 |
 | `third_party/agent_link/` | 内置 Agent Link SDK，来源 `277420e`，附 MIT 许可 |
@@ -42,7 +43,7 @@
 
 本项目使用自带的 SDK 和板级驱动，外部依赖由 ESP-IDF 组件管理器按 `dependencies.lock` 下载。
 
-在仓库根目录执行 `.\amoled-1.75\ui-preview\render.ps1 -Board Sugarat` 可生成原生主屏和设置页预览，输出到 `build/ui-preview-renders/`。
+在仓库根目录执行 `.\amoled-1.75\ui-preview\render.ps1 -Board Sugarat` 可生成原生主屏和设置页预览，输出到 `sugarat/build/ui-preview-renders/`。首页的暗底图和亮芯源于 Sugarat Reactor 主控的 `reactor_close.rgb565` 和 `reactor_open.rgb565`。项目内的素材已转换为 LVGL 使用的字节序。暗图去掉面罩控制箭头，亮图提取中心并柔化边缘。
 
 ## 编译和烧录
 

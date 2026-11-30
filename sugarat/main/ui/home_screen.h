@@ -11,7 +11,7 @@ typedef enum {
     HOME_OPEN_SETTINGS, HOME_OPEN_SESSIONS, HOME_NO_ACTION
 } home_action_t;
 
-/* Shared Orbit presentation. Preview supplies mocks; the application owns guards. */
+/* Shared home presentation. Preview supplies mocks; the application owns guards. */
 typedef struct {
     home_visual_state_t state;
     bool wifi_connected;
@@ -19,6 +19,8 @@ typedef struct {
     uint8_t battery_percent;
     uint8_t level;
     bool action_enabled;
+    bool show_notice;
+    bool call_active;
     /* Optional application copy; NULL keeps the standalone design defaults. */
     const char *title;
     const char *hint;
@@ -35,4 +37,6 @@ void home_screen_destroy(home_screen_t *screen);
 void home_screen_set_visible(home_screen_t *screen, bool visible);
 lv_obj_t *home_screen_header(home_screen_t *screen);
 /* Exposed for deterministic native rendering of real button states. */
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
 lv_obj_t *home_screen_action_button(home_screen_t *screen);
+#endif

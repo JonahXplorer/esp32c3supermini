@@ -11,12 +11,13 @@
 
 enum {
     LCD_BACKLIGHT_MAX_DUTY = (1 << 10) - 1,
-    LCD_STRIPE_ROWS = 12,
-    LCD_STRIPE_BYTES = SCREEN_SIZE * LCD_STRIPE_ROWS * sizeof(uint16_t),
+    LCD_WINDOW_BYTES = 16 * 1024,
+    LCD_FALLBACK_BYTES = SCREEN_SIZE * 12 * sizeof(uint16_t),
 };
 
 static const char *TAG = "sugarat_board";
 static esp_lcd_panel_io_handle_t lcd;
+static unsigned lcd_window_bytes = LCD_WINDOW_BYTES;
 static i2c_master_dev_handle_t touch;
 
 esp_err_t sdgoods_panel_initialize(esp_lcd_panel_io_handle_t io);
@@ -40,11 +41,16 @@ esp_err_t sugarat_display_init(void)
         .data0_io_num = GPIO_NUM_46, .data1_io_num = GPIO_NUM_45,
         .data2_io_num = GPIO_NUM_42, .data3_io_num = GPIO_NUM_41,
         .data4_io_num = -1, .data5_io_num = -1, .data6_io_num = -1, .data7_io_num = -1,
-        .max_transfer_sz = LCD_STRIPE_BYTES,
+        .max_transfer_sz = LCD_WINDOW_BYTES,
     };
     ESP_RETURN_ON_ERROR(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO), TAG, "LCD SPI");
-    ESP_RETURN_ON_ERROR(co5300_new_qspi_io(SPI2_HOST, GPIO_NUM_21, 80 * 1000 * 1000,
-                                          LCD_STRIPE_BYTES, &lcd), TAG, "LCD QSPI");
+    esp_err_t io_err = co5300_new_qspi_io(SPI2_HOST, GPIO_NUM_21, 80 * 1000 * 1000,
+                                         lcd_window_bytes, &lcd);
+    if (io_err == ESP_ERR_NO_MEM) {
+        lcd_window_bytes = LCD_FALLBACK_BYTES;
+        io_err = co5300_new_qspi_io(SPI2_HOST, GPIO_NUM_21, 80 * 1000 * 1000, lcd_window_bytes, &lcd);
+    }
+    ESP_RETURN_ON_ERROR(io_err, TAG, "LCD QSPI");
     ESP_RETURN_ON_ERROR(output(LCD_RESET, 0), TAG, "Assert LCD reset");
     vTaskDelay(pdMS_TO_TICKS(10));
     ESP_RETURN_ON_ERROR(gpio_set_level(LCD_RESET, 1), TAG, "Release LCD reset");
@@ -62,18 +68,14 @@ esp_err_t sugarat_display_write(int x, int y, int width, int height, const uint8
     const int right = x + width - 1;
     const uint8_t columns[] = {x >> 8, x & 0xff, right >> 8, right & 0xff};
     const unsigned row_bytes = width * sizeof(uint16_t);
-    const int rows_per_transfer = LCD_STRIPE_BYTES / row_bytes;
+    const int rows_per_transfer = lcd_window_bytes / row_bytes;
     for (int top = y; top < y + height; top += rows_per_transfer) {
         const int remaining = y + height - top;
         const int lines = remaining < rows_per_transfer ? remaining : rows_per_transfer;
         const int bottom = top + lines - 1;
         const uint8_t rows[] = {top >> 8, top & 0xff, bottom >> 8, bottom & 0xff};
-        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(lcd, 0x02002A00, columns, sizeof(columns)),
-                            TAG, "LCD columns");
-        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(lcd, 0x02002B00, rows, sizeof(rows)),
-                            TAG, "LCD rows");
-        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_color(lcd, 0x32002C00, pixels + (top - y) * row_bytes,
-                                                    lines * row_bytes), TAG, "LCD pixels");
+        ESP_RETURN_ON_ERROR(co5300_qspi_write_window(lcd, columns, rows, pixels + (top - y) * row_bytes,
+                                                    lines * row_bytes), TAG, "LCD window");
     }
     return ESP_OK;
 }

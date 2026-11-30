@@ -9,11 +9,13 @@ enum { FRAME_MS = 33, MOTION_FRAMES = 48 };
 static uint16_t framebuffer[UI_SIZE * UI_SIZE];
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
 static uint16_t draw_buffer[UI_SIZE * UI_SIZE], draw_buffer_b[UI_SIZE * UI_SIZE];
-#else
-static uint16_t draw_buffer[UI_SIZE * 12];
-#endif
-static unsigned flushed_pixels, clicks;
+static unsigned clicks;
 static home_action_t clicked_action;
+#else
+static uint16_t draw_buffer[UI_REACTOR_DRAW_SIZE * UI_REACTOR_DRAW_SIZE];
+static unsigned flush_count;
+#endif
+static unsigned flushed_pixels;
 static lv_area_t dirty;
 static const char *phase_names[] = {
     "boot", "setup", "joining", "platform_connecting", "platform_retrying", "activate",
@@ -28,13 +30,18 @@ static void require(bool condition, const char *message)
     if (!condition) { fprintf(stderr, "FAIL: %s\n", message); exit(3); }
 }
 static uint32_t tick(void) { return now_ms; }
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
 static void clicked(home_action_t action, void *context)
 {
     (void)context; ++clicks; clicked_action = action;
 }
+#endif
 static void reset_stats(void)
 {
     flushed_pixels = 0; dirty = (lv_area_t){UI_SIZE, UI_SIZE, -1, -1};
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    flush_count = 0;
+#endif
 }
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
@@ -48,6 +55,7 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
         dirty = (lv_area_t){0, 0, UI_SIZE - 1, UI_SIZE - 1};
     }
 #else
+    ++flush_count;
     const int width = lv_area_get_width(area);
     const int height = lv_area_get_height(area);
     const size_t stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
@@ -98,29 +106,27 @@ static screen_state_t mock_state(unsigned phase)
     memcpy(state.voice.activation_code, "582041", 7);
     return state;
 }
-static void check_action(home_screen_t *screen, screen_state_t state)
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
+static void check_action(home_screen_t *screen, screen_state_t state, const home_snapshot_t *snap)
 {
-    home_snapshot_t snap = home_presenter_snapshot(&state, 0);
-    require(snap.title && snap.hint && snap.action_label, "Every phase has UI copy");
-    require(!snap.battery_known, "Do not invent a battery reading");
-    home_screen_update(screen, &snap);
+    home_screen_update(screen, snap);
     unsigned before = clicks;
+    const bool enabled = snap->action_enabled;
     lv_obj_send_event(home_screen_action_button(screen), LV_EVENT_CLICKED, NULL);
-    require(clicks == before + (snap.action_enabled ? 1 : 0), "Only enabled actions dispatch");
-    if (snap.action_enabled) require(clicked_action == snap.action, "Dispatch mapped action");
-    if (snap.action == HOME_START_CALL && snap.action_enabled)
+    require(clicks == before + (enabled ? 1 : 0), "Only permitted home actions dispatch");
+    if (enabled) require(clicked_action == snap->action, "Dispatch mapped action");
+    if (snap->action == HOME_START_CALL && enabled)
         require(state.voice.phase == SUGARAT_VOICE_READY, "Start only in READY");
-    if (snap.action == HOME_END_CALL && snap.action_enabled)
+    if (snap->action == HOME_END_CALL && enabled)
         require(state.voice.can_end, "End only when existing interface permits it");
     state.touch_ready = false;
-    snap = home_presenter_snapshot(&state, 0);
-    require(!snap.action_enabled, "Missing touchscreen disables the control");
-    home_screen_update(screen, &snap); before = clicks;
+    const home_snapshot_t disabled = home_presenter_snapshot(&state, 0);
+    require(!disabled.action_enabled, "Missing touchscreen disables the control");
+    home_screen_update(screen, &disabled); before = clicks;
     lv_obj_send_event(home_screen_action_button(screen), LV_EVENT_CLICKED, NULL);
     require(clicks == before, "Forced disabled click cannot dispatch");
 }
-
-#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+#else
 static void align_window(lv_event_t *event)
 {
     lv_area_t *area = lv_event_get_param(event);
@@ -142,6 +148,18 @@ static void tap(lv_indev_t *input, int x, int y)
 {
     pointer = (lv_point_t){x, y};
     pressed = true;
+    lv_indev_read(input);
+    pressed = false;
+    lv_indev_read(input);
+    advance(210);
+}
+
+static void swipe_vertical(lv_indev_t *input, int x, int y, int distance)
+{
+    pointer = (lv_point_t){x, y};
+    pressed = true;
+    lv_indev_read(input);
+    pointer.y += distance;
     lv_indev_read(input);
     pressed = false;
     lv_indev_read(input);
@@ -172,10 +190,70 @@ static void render_settings(const char *folder)
     lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(input, read_pointer);
 
-    tap(input, 180, 40);
+    const int left = UI_CENTER - UI_SHADE_TILE_OFFSET;
+    const int right = UI_CENTER + UI_SHADE_TILE_OFFSET;
+    const int first_row = UI_SHADE_GRID_Y + UI_SHADE_TILE_SIZE / 2;
+    const int second_row = first_row + UI_SHADE_TILE_STEP;
     lv_obj_t *root = lv_screen_active();
-    require(visible_label(root, "Control center"), "Home header opens Control center");
-    tap(input, 180, 166);
+    require(!visible_label(root, "Start call"), "The standby illustration has no call caption");
+    swipe_vertical(input, UI_CENTER, UI_CENTER, 40);
+    require(screen_poll().kind == SCREEN_NONE, "Swiping on the core does not start a call");
+    tap(input, UI_CENTER, UI_CENTER);
+    require(screen_poll().kind == SCREEN_NONE, "Tapping the core does not start a call");
+
+    screen_state_t calling = state;
+    calling.voice.phase = SUGARAT_VOICE_IN_CALL;
+    calling.voice.can_end = true;
+    screen_update(&calling);
+    advance(210);
+    require(!visible_label(root, "End call"), "The speaking illustration has no call caption");
+    tap(input, UI_CENTER, UI_CENTER);
+    require(screen_poll().kind == SCREEN_NONE, "Tapping the core does not end a call");
+    swipe_vertical(input, UI_CENTER, 29, 43);
+    require(visible_label(root, "End call"), "The shade offers hangup during the call");
+    require(!visible_label(root, "Done"), "The shade is dismissed by gesture");
+    save(folder, "device_control_center_call");
+    swipe_vertical(input, right, second_row, -75);
+    require(!visible_label(root, "Control center") && screen_poll().kind == SCREEN_NONE,
+            "An upward swipe over an active tile dismisses the shade without invoking it");
+    swipe_vertical(input, UI_CENTER, 29, 43);
+    tap(input, right, second_row);
+    require(screen_poll().kind == SCREEN_END_CALL, "The shade ends the voice call");
+    require(!visible_label(root, "Control center"), "Hangup returns to the reactor");
+
+    screen_state_t setup = state;
+    setup.voice.phase = SUGARAT_VOICE_SETUP;
+    setup.wifi_connected = false;
+    screen_update(&setup);
+    advance(210);
+    require(visible_label(root, "Wi-Fi setup"), "The original setup entry is visible in its notice");
+    tap(input, UI_CENTER, UI_CENTER);
+    require(screen_poll().kind == SCREEN_NONE, "The core does not start Wi-Fi setup");
+    swipe_vertical(input, UI_CENTER, 29, 43);
+    require(visible_label(root, "Control center"), "The header swipe opens Control center");
+    require(visible_label(root, "End call") && visible_label(root, "Servos"),
+            "The shade keeps all four destinations visible outside a call");
+    tap(input, right, second_row);
+    require(visible_label(root, "Control center") && screen_poll().kind == SCREEN_NONE,
+            "The hangup tile is disabled outside a call");
+    save(folder, "device_control_center");
+    swipe_vertical(input, UI_CENTER, UI_SIZE - 12, -66);
+    require(!visible_label(root, "Control center"), "The bottom grab dismisses the shade");
+    swipe_vertical(input, UI_CENTER, 29, 43);
+    tap(input, left, second_row);
+    require(visible_label(root, "Set up Wi-Fi"), "The Network shortcut opens the existing page");
+    tap(input, UI_CENTER, 151);
+    require(screen_poll().kind == SCREEN_SETUP_WIFI, "The existing button starts Wi-Fi setup");
+    tap(input, 90, 66);
+    require(visible_label(root, "Control center"), "Back from the Network shortcut returns to Control center");
+    screen_update(&state);
+    advance(210);
+
+    tap(input, right, first_row);
+    require(screen_manual_is_open(), "Manual control opens from the Control center shortcut");
+    tap(input, 90, 66);
+    require(visible_label(root, "Control center"), "Back from the servo shortcut returns to Control center");
+    tap(input, left, first_row);
     require(visible_label(root, "Brightness") && visible_label(root, "Manual control"), "Open Settings");
     save(folder, "device_settings");
 
@@ -205,7 +283,48 @@ static void render_settings(const char *folder)
         tap(input, 90, 66);
     }
     lv_indev_delete(input);
-    puts("PASS: Sugarat Settings touch navigation, Position B, and network confirmation");
+    puts("PASS: Display-only core, Control center grid and swipe, hangup, Wi-Fi setup, and Position B");
+}
+
+static void render_reactor_motion(home_screen_t *screen, const char *folder, FILE *metrics)
+{
+    static const uint8_t levels[] = {0, 35, 68, 97, 53, 20, 0, 0, 58, 91, 47, 14};
+    static const struct {
+        const char *name;
+        sugarat_voice_phase_t phase;
+        unsigned frames;
+        bool playback;
+    } parts[] = {
+        {"ignition", SUGARAT_VOICE_OPENING, 12, false},
+        {"listening", SUGARAT_VOICE_IN_CALL, 48, false},
+        {"reply", SUGARAT_VOICE_IN_CALL, 48, true},
+        {"return_to_listening", SUGARAT_VOICE_IN_CALL, 32, false},
+        {"hangup", SUGARAT_VOICE_ENDING, 20, false},
+    };
+    const screen_state_t ready = mock_state(SUGARAT_VOICE_READY);
+    home_snapshot_t snapshot = home_presenter_snapshot(&ready, 0);
+    home_screen_update(screen, &snapshot);
+    advance(UI_REACTOR_SHUTDOWN_MS + FRAME_MS);
+
+    for (unsigned part = 0; part < sizeof(parts) / sizeof(*parts); ++part) {
+        screen_state_t state = mock_state(parts[part].phase);
+        for (unsigned i = 0; i < parts[part].frames; ++i) {
+            const uint8_t level = levels[i / 4 % (sizeof(levels) / sizeof(*levels))];
+            state.voice.level = parts[part].playback && level < 15 ? 15 : level;
+            snapshot = home_presenter_snapshot(&state, parts[part].playback ? state.voice.level : 0);
+            reset_stats();
+            home_screen_update(screen, &snapshot);
+            advance(FRAME_MS);
+            require(flush_count <= 1, "Compose every reactor update in one LVGL flush");
+            char name[64];
+            snprintf(name, sizeof(name), "reactor_%s", parts[part].name);
+            sample(metrics, name, i);
+            snprintf(name, sizeof(name), "reactor_%s_%02u", parts[part].name, i);
+            save(folder, name);
+            if (i == 13 && part == 1) save(folder, "device_listening");
+            if (i == 13 && parts[part].playback) save(folder, "device_speaking");
+        }
+    }
 }
 #endif
 
@@ -227,8 +346,12 @@ int main(int argc, char **argv)
     lv_obj_remove_style_all(root);
     lv_obj_set_style_bg_color(root, UI_BG, 0); lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     home_screen_t *screen = home_screen_create(root, clicked, NULL);
-    require(screen != NULL, "Create A screen");
+#else
+    home_screen_t *screen = home_screen_create(root, NULL, NULL);
+#endif
+    require(screen != NULL, "Create production home screen");
     char path[1024], name[128];
     snprintf(path, sizeof(path), "%s/device-refresh.csv", argv[1]);
     FILE *metrics = fopen(path, "wb"); require(metrics != NULL, "Open metrics");
@@ -238,8 +361,12 @@ int main(int argc, char **argv)
     fprintf(states, "file,phase,title,hint,button,enabled,visual\n");
     for (unsigned phase = 0; phase <= SUGARAT_VOICE_NO_SESSION; ++phase) {
         screen_state_t state = mock_state(phase);
-        check_action(screen, state);
         home_snapshot_t snap = home_presenter_snapshot(&state, 0);
+        require(snap.title && snap.hint && snap.action_label, "Every phase has UI copy");
+        require(!snap.battery_known, "Do not invent a battery reading");
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
+        check_action(screen, state, &snap);
+#endif
         home_screen_update(screen, &snap); advance(200);
         snprintf(name, sizeof(name), "device_%02u_%s", phase, phase_names[phase]);
         fprintf(states, "%s,%s,%s,%s,%s,%d,%d\n", name, phase_names[phase], snap.title,
@@ -249,10 +376,12 @@ int main(int argc, char **argv)
             if (phase == SUGARAT_VOICE_IN_CALL) state.voice.level = (uint8_t)(20 + frame * 7 % 70);
             snap = home_presenter_snapshot(&state, 0); home_screen_update(screen, &snap); advance(FRAME_MS);
             sample(metrics, phase_names[phase], frame);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
             if (phase == SUGARAT_VOICE_IN_CALL) {
                 char frame_name[128]; snprintf(frame_name, sizeof(frame_name), "device_listening_%02u", frame);
                 save(argv[1], frame_name);
             }
+#endif
             if (frame == 5) save(argv[1], name);
         }
     }
@@ -272,25 +401,27 @@ int main(int argc, char **argv)
             !strcmp(speaking.hint, listening.hint) && !strcmp(speaking.action_label, listening.action_label) &&
             speaking.action == listening.action && speaking.action_enabled == listening.action_enabled,
             "Playback changes central visual only, with Listening and mic indication preserved");
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     home_screen_update(screen, &listening); advance(200); save(argv[1], "device_listening");
     reset_stats(); home_screen_update(screen, &speaking); advance(FRAME_MS);
     sample(metrics, "listening_to_speaking", 0);
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
     require(dirty.x1 == 0 && dirty.y1 == 0 && dirty.x2 == UI_SIZE - 1 && dirty.y2 == UI_SIZE - 1,
             "Full-frame path submits one complete frame");
-#else
-    /* LVGL refresh includes an edge pixel; the real flush also rounds to even columns. */
-    require(dirty.x1 >= UI_ORBIT_X - 2 && dirty.y1 >= UI_ORBIT_Y - 1 &&
-            dirty.x2 <= UI_ORBIT_X + UI_ORBIT_SIZE + 1 && dirty.y2 <= UI_ORBIT_Y + UI_ORBIT_SIZE,
-            "Playback invalidates only the central orbit");
-#endif
     for (unsigned i = 0; i < MOTION_FRAMES; ++i) {
         reset_stats(); advance(FRAME_MS); sample(metrics, "speaking", i);
         snprintf(name, sizeof(name), "device_speaking_%02u", i); save(argv[1], name);
         if (i == 5) save(argv[1], "device_speaking");
     }
+#else
+    render_reactor_motion(screen, argv[1], metrics);
+
+    /* Hide in the middle of a new ignition, when both layers can still change. */
+    home_screen_update(screen, &speaking);
+    advance(FRAME_MS);
+#endif
     home_screen_set_visible(screen, false); advance(200); reset_stats(); advance(800);
     require(flushed_pixels == 0, "Home motion stops while another page is open");
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     home_screen_set_visible(screen, true);
     call.voice.phase = SUGARAT_VOICE_READY; call.voice.can_end = false;
     home_snapshot_t idle = home_presenter_snapshot(&call, 0); home_screen_update(screen, &idle); advance(200);
@@ -299,6 +430,7 @@ int main(int argc, char **argv)
     idle.action_enabled = false; home_screen_update(screen, &idle);
     lv_obj_remove_state(home_screen_action_button(screen), LV_STATE_PRESSED); advance(200);
     save(argv[1], "device_button_disabled");
+#endif
     screen_state_t setup = mock_state(SUGARAT_VOICE_SETUP); setup.wifi_setup_active = true;
     require(!home_presenter_snapshot(&setup, 0).action_enabled, "Do not restart an active setup hotspot");
     screen_state_t bad = mock_state(999);

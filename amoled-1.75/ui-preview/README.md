@@ -1,7 +1,7 @@
 # A / Orbit 原生 UI 渲染
 
-AMOLED 和 Sugarat 固件共用 `../../sugarat/main/ui/` 下的 Orbit 主屏和状态映射。
-状态与模块职责详见 [UI 状态说明](../main/ui/README.md)。
+AMOLED 渲染 Orbit 首页，Sugarat 渲染反应炉首页。两者共用状态映射。
+AMOLED 的模块职责详见 [UI 状态说明](../main/ui/README.md)。
 
 ## 运行
 
@@ -11,7 +11,7 @@ AMOLED 和 Sugarat 固件共用 `../../sugarat/main/ui/` 下的 Orbit 主屏和�
 & .\amoled-1.75\ui-preview\render.ps1
 ```
 
-加 `-Board Sugarat` 可渲染 360×360 LCD 版本。Sugarat 的预览额外模拟点击主屏顶部、进入设置、切换到手动控制和网络确认。输出位于 `../../sugarat/build/ui-preview-renders/`。
+加 `-Board Sugarat` 可渲染 360×360 LCD 版本。Sugarat 预览验证核心不响应触控、下拉菜单挂断和配网、舵机 Position B，以及每次核心动效更新只进行一次 LVGL 局部提交。输出位于 `../../sugarat/build/ui-preview-renders/`，`Sugarat-home-round.png`、`Sugarat-reply-round.png` 为待机和播放预览，`Sugarat-reactor-motion.gif` 展示收音和播报时的亮度变化。
 
 脚本复用 `../build/ui-preview/`，用现有 MSVC、Windows SDK、ESP-IDF CMake/Ninja，
 以 2 个编译任务直接构建项目下载的 LVGL 9.2.2 源码。Python Pillow 将真实 RGB565 帧
