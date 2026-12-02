@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{LANGUAGE}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sugar At · Wi-Fi</title>
+<link rel="stylesheet" href="/agent-link-v1.css">
+<style>
+#lang{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.en{display:none}#lang:checked~.card .zh{display:none}#lang:checked~.card .en{display:inline}
+</style>
+</head>
+<body>
+<input id="lang" type="checkbox" aria-label="English / 中文" {{LANG_CHECKED}}>
+<main class="card">
+<header class="mast"><label class="langbtn" for="lang"><span class="zh" lang="zh-CN">English</span><span class="en" lang="en">中文</span></label><span class="brand" role="img" aria-label="Sugar At"></span></header>
+<span class="signal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="M3 9.3a14.5 14.5 0 0 1 18 0m-15 3.3a9.7 9.7 0 0 1 12 0m-9 3.3a4.8 4.8 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/></svg></span>
+<h1><span class="zh" lang="zh-CN">Wi-Fi 配网</span><span class="en" lang="en">Wi-Fi setup</span></h1>
+<form method="POST" action="/provision" autocomplete="off">
+<label class="field" for="sel"><span class="zh" lang="zh-CN">附近网络</span><span class="en" lang="en">Network</span></label>
+<select id="sel" onchange="var e=document.getElementById('ssid');if(e)e.value=this.value">
+<option value="">— SSID —</option>
+{{SSIDS}}
+</select>
+<label class="field" for="ssid"><span class="zh" lang="zh-CN">网络名称（SSID）</span><span class="en" lang="en">Network name (SSID)</span></label>
+<input type="text" id="ssid" name="ssid" required maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false">
+<label class="field" for="pw"><span class="zh" lang="zh-CN">密码</span><span class="en" lang="en">Password</span></label>
+<input type="password" id="pw" name="password" maxlength="64" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+<label class="toggle"><input type="checkbox" onchange="pw.type=this.checked?'text':'password'"><span class="zh" lang="zh-CN">显示密码</span><span class="en" lang="en">Show password</span></label>
+<p class="note"><span class="zh" lang="zh-CN">开放网络可留空密码。仅支持 2.4 GHz。</span><span class="en" lang="en">Open networks need no password. 2.4 GHz Wi-Fi only.</span></p>
+<button class="cta" type="submit"><span class="zh" lang="zh-CN">连接</span><span class="en" lang="en">Connect</span></button>
+</form>
+<p class="note tail"><span class="zh" lang="zh-CN">没有找到网络？可手动填写，或稍后刷新。</span><span class="en" lang="en">Network missing? Enter its name or reload in a moment.</span></p>
+</main>
+</body>
+</html>

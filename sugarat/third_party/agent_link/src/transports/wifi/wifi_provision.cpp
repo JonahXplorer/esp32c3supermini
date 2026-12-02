@@ -39,6 +39,9 @@
 // translate the pages — no C changes needed. EMBED_TXTFILES NUL-terminates each blob.
 extern const char portal_html_start[]     asm("_binary_portal_html_start");
 extern const char connecting_html_start[] asm("_binary_connecting_html_start");
+#if defined(AGENT_LINK_SUGARAT_PORTAL)
+extern const char portal_style_start[] asm("_binary_agent_link_style_css_start");
+#endif
 
 namespace {
 constexpr const char* TAG = "agent_link.prov";
@@ -215,6 +218,15 @@ esp_err_t SendRedirectToPortal(httpd_req_t* req) {
 }
 
 // ── HTTP handlers ────────────────────────────────────────────────────────────────────────
+#if defined(AGENT_LINK_SUGARAT_PORTAL)
+// Unlike the dynamic HTML, this shared CSS (including the two typefaces) is
+// served directly from flash, without allocating a string the size of the asset.
+esp_err_t PortalStyleGet(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/css; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=3600");
+    return httpd_resp_send(req, portal_style_start, HTTPD_RESP_USE_STRLEN);
+}
+#endif
 esp_err_t RootGet(httpd_req_t* req) {
     // Serve portal.html with the cached scan injected at {{SSIDS}}; no live scan on the request path.
     std::string opts;
@@ -416,6 +428,9 @@ extern "C" esp_err_t al_wifi_prov_start(const char* ap_ssid, al_prov_creds_cb_t 
     }
     const httpd_uri_t routes[] = {
         { .uri = "/",            .method = HTTP_GET,  .handler = RootGet,       .user_ctx = nullptr },
+#if defined(AGENT_LINK_SUGARAT_PORTAL)
+        { .uri = "/agent-link-v1.css", .method = HTTP_GET, .handler = PortalStyleGet, .user_ctx = nullptr },
+#endif
         { .uri = "/scan",        .method = HTTP_GET,  .handler = ScanGet,       .user_ctx = nullptr },
         { .uri = "/status",      .method = HTTP_GET,  .handler = StatusGet,     .user_ctx = nullptr },
         { .uri = "/favicon.ico", .method = HTTP_GET,  .handler = FaviconGet,    .user_ctx = nullptr },

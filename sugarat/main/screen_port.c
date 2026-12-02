@@ -16,6 +16,9 @@ enum {
     TX_STACK_BYTES = 4096,
     REACTOR_STATS_FRAMES = 120,
     FULL_STATS_FRAMES = 16,
+    STATS_ACTIVE_GAP_US = 150000,
+    REACTOR_X = UI_CENTER - UI_REACTOR_LIGHT_SIZE / 2,
+    REACTOR_Y = UI_REACTOR_CENTER_Y - UI_REACTOR_LIGHT_SIZE / 2,
 };
 _Static_assert(sizeof(uint32_t) % LV_DRAW_BUF_STRIDE_ALIGN == 0,
                "The LCD expects tightly packed RGB565 rows");
@@ -39,11 +42,14 @@ static StaticSemaphore_t tx_semaphore;
 static SemaphoreHandle_t transfer_done;
 static StaticTask_t tx_tcb;
 static _Alignas(16) StackType_t tx_stack[TX_STACK_BYTES];
+static esp_timer_handle_t ui_wake_timer;
 /* Read and written only by the UI task. The worker signals through the semaphore. */
 static bool transfer_pending;
 static int64_t render_start_us;
 typedef struct {
     uint32_t frames, draw_us, send_us, max_us;
+    uint32_t intervals, interval_us, max_interval_us;
+    int64_t last_done_us;
 } refresh_stats_t;
 static refresh_stats_t reactor_stats, full_stats;
 
@@ -70,9 +76,9 @@ static void record_refresh(const frame_job_t *job, const int64_t done_us)
 {
     const lv_area_t *area = &job->area;
     const bool full = lv_area_get_width(area) == SCREEN_SIZE && lv_area_get_height(area) == SCREEN_SIZE;
-    const bool reactor = area->x1 >= UI_REACTOR_LIGHT_ORIGIN - 2 && area->y1 >= UI_REACTOR_LIGHT_ORIGIN - 2 &&
-                         area->x2 <= UI_SIZE - UI_REACTOR_LIGHT_ORIGIN + 1 &&
-                         area->y2 <= UI_SIZE - UI_REACTOR_LIGHT_ORIGIN + 1 &&
+    const bool reactor = area->x1 >= REACTOR_X - 2 && area->y1 >= REACTOR_Y - 2 &&
+                         area->x2 <= REACTOR_X + UI_REACTOR_LIGHT_SIZE + 1 &&
+                         area->y2 <= REACTOR_Y + UI_REACTOR_LIGHT_SIZE + 1 &&
                          lv_area_get_width(area) >= UI_REACTOR_RING_SIZE &&
                          lv_area_get_height(area) >= UI_REACTOR_RING_SIZE;
     if (!full && !reactor) return;
@@ -83,12 +89,22 @@ static void record_refresh(const frame_job_t *job, const int64_t done_us)
     stats->draw_us += draw;
     stats->send_us += send;
     if (draw + send > stats->max_us) stats->max_us = draw + send;
+    const int64_t interval = done_us - stats->last_done_us;
+    if (stats->last_done_us && interval > 0 && interval <= STATS_ACTIVE_GAP_US) {
+        ++stats->intervals;
+        stats->interval_us += (uint32_t)interval;
+        if (interval > stats->max_interval_us) stats->max_interval_us = (uint32_t)interval;
+    }
+    stats->last_done_us = done_us;
     if (++stats->frames < (full ? FULL_STATS_FRAMES : REACTOR_STATS_FRAMES)) return;
-    ESP_LOGI(TAG, "%s refresh: draw_avg=%lu us send_avg=%lu us total_max=%lu us (%lu frames)",
-             full ? "Full screen" : "Reactor", (unsigned long)(stats->draw_us / stats->frames),
+    const unsigned fps10 = stats->intervals ? (unsigned)(stats->intervals * 10000000ULL / stats->interval_us) : 0;
+    ESP_LOGI(TAG, "%s refresh: active_fps=%u.%u draw_avg=%lu us send_avg=%lu us total_max=%lu us "
+             "max_frame_interval=%lu us (%lu frames)",
+             full ? "Full screen" : "Reactor", fps10 / 10, fps10 % 10,
+             (unsigned long)(stats->draw_us / stats->frames),
              (unsigned long)(stats->send_us / stats->frames),
-             (unsigned long)stats->max_us, (unsigned long)stats->frames);
-    *stats = (refresh_stats_t){0};
+             (unsigned long)stats->max_us, (unsigned long)stats->max_interval_us, (unsigned long)stats->frames);
+    *stats = (refresh_stats_t){.last_done_us = done_us};
 }
 
 static void transmit_frame(const frame_job_t *job)
@@ -143,6 +159,24 @@ void screen_port_wait_idle(void)
     lv_display_flush_ready(display);
 }
 
+static void wake_ui(void *context)
+{
+    xTaskNotifyGive((TaskHandle_t)context);
+}
+
+void screen_port_wait_until(int64_t deadline_us)
+{
+    (void)ulTaskNotifyTake(pdTRUE, 0);
+    const int64_t remaining = deadline_us - esp_timer_get_time();
+    if (remaining <= 0) return;
+    if (esp_timer_start_once(ui_wake_timer, (uint64_t)remaining) != ESP_OK) {
+        vTaskDelay(1);
+        return;
+    }
+    (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100) + 1);
+    (void)esp_timer_stop(ui_wake_timer);
+}
+
 static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
 {
     (void)input;
@@ -175,7 +209,16 @@ esp_err_t screen_port_init(bool touch_ready)
     lv_display_add_event_cb(display, render_begin, LV_EVENT_RENDER_START, NULL);
     lv_display_set_flush_cb(display, flush);
     lv_display_set_flush_wait_cb(display, wait_flush);
+    lv_timer_set_period(lv_display_get_refr_timer(display), UI_FRAME_PERIOD_MS);
+    lv_timer_set_period(lv_anim_get_timer(), UI_FRAME_PERIOD_MS);
     lv_timer_ready(lv_display_get_refr_timer(display));
+
+    const esp_timer_create_args_t wake = {
+        .callback = wake_ui, .arg = xTaskGetCurrentTaskHandle(),
+        .dispatch_method = ESP_TIMER_TASK, .name = "sugarat_ui_wake",
+    };
+    const esp_err_t timer_err = esp_timer_create(&wake, &ui_wake_timer);
+    if (timer_err != ESP_OK) return timer_err;
 
     if (touch_ready) {
         lv_indev_t *input = lv_indev_create();
@@ -184,6 +227,7 @@ esp_err_t screen_port_init(bool touch_ready)
         }
         lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
         lv_indev_set_read_cb(input, read_touch);
+        lv_timer_set_period(lv_indev_get_read_timer(input), UI_FRAME_PERIOD_MS);
     }
     frames = xQueueCreateStatic(1, sizeof(frame_job_t), tx_storage, &tx_queue);
     transfer_done = xSemaphoreCreateBinaryStatic(&tx_semaphore);

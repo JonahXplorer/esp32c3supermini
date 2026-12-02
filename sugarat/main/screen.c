@@ -5,15 +5,23 @@
 #include "home_presenter.h"
 #include "ui_button.h"
 #include "ui_theme.h"
+#include "ui/brand_fonts.h"
+#include "ui/agent_menu_palette.h"
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+#include "ui/shade_art.h"
+#endif
+#include "ui/agent_menu_icons.h"
 
 #include "board.h"
 #include "lvgl.h"
 #include "servo_radio.h"
 
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
+#if defined(ESP_PLATFORM)
 #include "esp_timer.h"
-#include "playback.h"
 static int64_t next_poll_us;
+#endif
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
+#include "playback.h"
 #endif
 
 enum { SECONDARY_PAGE_SIZE = 360 };
@@ -103,10 +111,25 @@ lv_obj_t *screen_button(lv_obj_t *parent, int width, int height, const char *tex
     lv_obj_set_style_bg_opa(object, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(object, LV_OPA_70, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(object, LV_OPA_50, LV_STATE_DISABLED);
+    lv_obj_t *title = screen_label(object, text, SA_BODY_FONT, TEXT);
 #else
     lv_obj_t *object = ui_button_create(parent, width, height, UI_DENSE_TOUCH_EXT);
+    /* Keep the selected color on press; use the opacity feedback below. */
+    lv_obj_remove_style(object, NULL, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(object, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(object, lv_color_hex(SA_PAPER), 0);
+    lv_obj_set_style_border_width(object, 1, 0);
+    lv_obj_set_style_border_color(object, lv_color_hex(SA_LINE), 0);
+    lv_obj_set_style_border_color(object, lv_color_hex(SA_NAVY), LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(object, LV_OPA_80, LV_STATE_PRESSED);
+    lv_obj_set_style_opa(object, LV_OPA_50, LV_STATE_DISABLED);
+    const lv_font_t *font = SA_BODY_FONT;
+    /* Reserved U+E000..E00D: a single Sugar At menu icon. */
+    const unsigned char *glyph = (const unsigned char *)text;
+    if (glyph[0] == 0xee && glyph[1] == 0x80 && glyph[2] >= 0x80 &&
+        glyph[2] <= 0x8d && glyph[3] == 0) font = SA_MENU_ICON_FONT;
+    lv_obj_t *title = screen_label(object, text, font, SA_INK);
 #endif
-    lv_obj_t *title = screen_label(object, text, &lv_font_montserrat_16, TEXT);
     lv_obj_center(title);
     if (label) {
         *label = title;
@@ -225,19 +248,26 @@ static void swipe_home(lv_event_t *event)
 static void build_header(lv_obj_t *page, const char *title, page_t back)
 {
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
-    lv_obj_t *back_button = screen_button(page, 40, 40, LV_SYMBOL_LEFT, NULL);
+    lv_obj_t *back_button = screen_button(page, 40, 40, SA_ICON_BACK, NULL);
     lv_obj_set_pos(back_button, 66, 40);
-#else
-    lv_obj_t *back_button = screen_button(page, 48, 48, LV_SYMBOL_LEFT, NULL);
-    lv_obj_set_pos(back_button, 66, 42);
-#endif
     lv_obj_set_style_bg_color(back_button, lv_color_hex(PANEL), 0);
+#else
+    lv_obj_t *back_button = screen_button(page, 48, 48, SA_ICON_BACK, NULL);
+    lv_obj_set_pos(back_button, 66, 42);
+    lv_obj_set_style_bg_opa(back_button, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(back_button, 0, 0);
+#endif
     lv_obj_add_event_cb(back_button, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)back);
-    lv_obj_t *label = screen_label(page, title, &lv_font_montserrat_16, TEXT);
+    lv_obj_t *label = screen_label(page, title, SA_TITLE_FONT, SA_INK);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_align(label, LV_ALIGN_TOP_MID, 15, 52);
+#else
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 12, 48);
+#endif
 }
 
-static lv_obj_t *menu_row(lv_obj_t *page, int y, int height, const char *symbol, const char *title, uint32_t tint)
+static lv_obj_t *menu_row(lv_obj_t *page, int y, int height, const char *symbol,
+                          const char *title, uint32_t tint)
 {
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_t *row = screen_button(page, 242, height, "", NULL);
@@ -248,14 +278,19 @@ static lv_obj_t *menu_row(lv_obj_t *page, int y, int height, const char *symbol,
     lv_obj_align(tile, LV_ALIGN_LEFT_MID, 10, 0);
     lv_obj_center(screen_label(tile, symbol, &lv_font_montserrat_16, BG));
     lv_obj_align(screen_label(row, title, &lv_font_montserrat_16, TEXT), LV_ALIGN_LEFT_MID, 58, 0);
+    lv_obj_align(screen_label(row, LV_SYMBOL_RIGHT, &lv_font_montserrat_14, MUTED), LV_ALIGN_RIGHT_MID, -14, 0);
 #else
     (void)tint;
     lv_obj_t *row = screen_button(page, UI_MENU_ROW_W, height, "", NULL);
     lv_obj_align(row, LV_ALIGN_TOP_MID, 0, y);
-    lv_obj_align(screen_label(row, symbol, &lv_font_montserrat_16, MUTED), LV_ALIGN_LEFT_MID, UI_PAD, 0);
-    lv_obj_align(screen_label(row, title, &lv_font_montserrat_16, TEXT), LV_ALIGN_LEFT_MID, UI_MENU_LABEL_X, 0);
+    lv_obj_set_style_radius(row, 0, 0);
+    lv_obj_set_style_bg_color(row, lv_color_hex(SA_PAPER), 0);
+    lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_t *glyph = screen_label(row, symbol, SA_MENU_ICON_FONT, SA_NAVY);
+    lv_obj_align(glyph, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_t *caption = screen_label(row, title, SA_BODY_FONT, SA_INK);
+    lv_obj_align(caption, LV_ALIGN_LEFT_MID, 53, 0);
 #endif
-    lv_obj_align(screen_label(row, LV_SYMBOL_RIGHT, &lv_font_montserrat_14, MUTED), LV_ALIGN_RIGHT_MID, -14, 0);
     return row;
 }
 
@@ -292,7 +327,7 @@ static void build_level_page(lv_obj_t *page, level_control_t *control, int minim
     lv_obj_remove_flag(slider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_ext_click_area(slider, 10);
     lv_obj_set_style_pad_all(slider, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(PANEL), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(SA_LEVEL_TRACK), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_clip_corner(slider, true, LV_PART_MAIN);
@@ -302,10 +337,10 @@ static void build_level_page(lv_obj_t *page, level_control_t *control, int minim
     lv_slider_set_range(slider, minimum, 100);
     lv_obj_add_event_cb(slider, level_input, LV_EVENT_ALL, control);
 
-    lv_obj_t *icon = screen_surface(page, 32, 32, LV_RADIUS_CIRCLE, BG);
+    lv_obj_t *icon = screen_surface(page, 32, 32, LV_RADIUS_CIRCLE, SA_LEVEL_ICON_BG);
     lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 229);
-    lv_obj_center(screen_label(icon, symbol, &lv_font_montserrat_16, TEXT));
-    control->readout = screen_label(page, "", &lv_font_montserrat_24, TEXT);
+    lv_obj_center(screen_label(icon, symbol, SA_MENU_ICON_FONT, SA_LEVEL_ICON));
+    control->readout = screen_label(page, "", SA_NUMBER_FONT, SA_INK);
     lv_obj_align(control->readout, LV_ALIGN_TOP_MID, 0, 292);
 }
 
@@ -372,14 +407,16 @@ static void slider_input(lv_event_t *event)
 static lv_obj_t *build_adjustment(lv_obj_t *page, adjustment_t *control, int y,
                                  int width, const char *caption, uint32_t tint)
 {
-    lv_obj_t *card = screen_surface(page, width, UI_ADJUSTMENT_H, 20, PANEL);
+    lv_obj_t *card = screen_surface(page, width, UI_ADJUSTMENT_H, SA_ADJUSTMENT_RADIUS, SA_PAPER);
     lv_obj_align(card, LV_ALIGN_TOP_MID, 0, y);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(EDGE), 0);
+#endif
 
-    lv_obj_t *label = screen_label(card, caption, &lv_font_montserrat_14, MUTED);
+    lv_obj_t *label = screen_label(card, caption, SA_SMALL_FONT, SA_MUTED);
     lv_obj_align(label, LV_ALIGN_TOP_LEFT, 13, 11);
-    control->readout = screen_label(card, "", &lv_font_montserrat_24, TEXT);
+    control->readout = screen_label(card, "", SA_NUMBER_FONT, SA_INK);
     lv_obj_align(control->readout, LV_ALIGN_TOP_RIGHT, -13, 2);
 
     lv_obj_t *slider = lv_slider_create(card);
@@ -389,16 +426,16 @@ static lv_obj_t *build_adjustment(lv_obj_t *page, adjustment_t *control, int y,
     lv_obj_set_ext_click_area(slider, 9);
     lv_obj_remove_flag(slider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(TRACK), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(SA_TRACK), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(slider, lv_color_hex(tint), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(TEXT), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(SA_SLIDER_KNOB), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_bg_color(slider, lv_color_hex(tint), LV_PART_KNOB | LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(MUTED), LV_PART_KNOB | LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(slider, lv_color_hex(SA_MUTED), LV_PART_KNOB | LV_STATE_DISABLED);
     lv_obj_set_style_pad_all(slider, 4, LV_PART_KNOB);
     lv_obj_add_event_cb(slider, slider_input, LV_EVENT_ALL, control);
     return label;
@@ -411,29 +448,46 @@ static void build_servos(lv_obj_t *page)
         {.kind = SCREEN_SET_TARGET, .value = 1},
     };
     build_header(page, "Manual control", PAGE_SETTINGS);
-    receiver_status = screen_label(page, "", &lv_font_montserrat_14, MUTED);
+    receiver_status = screen_label(page, "", SA_SMALL_FONT, SA_MUTED);
     lv_obj_align(receiver_status, LV_ALIGN_TOP_MID, 0, UI_RECEIVER_STATUS_Y);
 
-    lv_obj_t *selector = screen_surface(page, 254, 54, 27, PANEL);
+    lv_obj_t *selector = screen_surface(page, 254, 54, 27, SA_PAPER);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    lv_obj_set_style_border_width(selector, 1, 0);
+    lv_obj_set_style_border_color(selector, lv_color_hex(SA_LINE), 0);
+#endif
     lv_obj_align(selector, LV_ALIGN_TOP_MID, 0, UI_SERVO_SELECTOR_Y);
     for (int i = 0; i < 2; ++i) {
         lv_obj_t *label;
         targets[i] = screen_button(selector, 119, 46, i == 0 ? "Position A" : "Position B", &label);
         lv_obj_set_pos(targets[i], 4 + i * 127, 4);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
         lv_obj_set_style_bg_color(targets[i], lv_color_hex(PANEL), 0);
         lv_obj_set_style_bg_color(targets[i], lv_color_hex(TEAL), LV_STATE_CHECKED);
         lv_obj_set_style_text_color(targets[i], lv_color_hex(INK), LV_STATE_CHECKED);
+#else
+        lv_obj_set_style_border_width(targets[i], 0, 0);
+        lv_obj_set_style_bg_color(targets[i], lv_color_hex(SA_PAPER), 0);
+        lv_obj_set_style_bg_color(targets[i], lv_color_hex(SA_NAVY), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(targets[i], lv_color_hex(SA_PAPER), LV_STATE_CHECKED);
+#endif
         // Inherit the checked foreground from the button.
         lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
-        lv_obj_set_style_text_color(targets[i], lv_color_hex(TEXT), 0);
+        lv_obj_set_style_text_color(targets[i], lv_color_hex(SA_INK), 0);
         lv_obj_add_event_cb(targets[i], command_clicked, LV_EVENT_CLICKED, (void *)&target_commands[i]);
     }
 
-    angle_caption = build_adjustment(page, &angle, UI_SERVO_ANGLE_Y, 274, "", TEAL);
-    build_adjustment(page, &speed, UI_SERVO_SPEED_Y, 250, "Travel time / 90" UI_ANGLE_UNIT, LILAC);
+    angle_caption = build_adjustment(page, &angle, UI_SERVO_ANGLE_Y, 274, "", SA_ANGLE_SLIDER);
+    build_adjustment(page, &speed, UI_SERVO_SPEED_Y, 250, "Travel time / 90" UI_ANGLE_UNIT, SA_SPEED_SLIDER);
     lv_slider_set_range(speed.slider, 0, (SERVO_SPEED_MAX - SERVO_SPEED_MIN) / SERVO_SPEED_INCREMENT);
 
     light_button = screen_button(page, 134, 42, "Light", &light_label);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    lv_obj_t *light_glyph = screen_label(light_button, SA_ICON_LIGHT, SA_MENU_ICON_FONT, SA_NAVY);
+    lv_obj_align(light_glyph, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_align(light_label, LV_ALIGN_CENTER, 9, 0);
+    lv_obj_set_style_bg_color(light_button, lv_color_hex(SA_SAGE), LV_STATE_CHECKED);
+#endif
     lv_obj_align(light_button, LV_ALIGN_TOP_MID, 0, UI_SERVO_LIGHT_Y);
     lv_obj_add_event_cb(light_button, light_clicked, LV_EVENT_CLICKED, NULL);
 }
@@ -507,50 +561,76 @@ static void build_network(lv_obj_t *page)
     static const screen_action_t setup = {.kind = SCREEN_SETUP_WIFI};
     static const char *const regions[] = {"Overseas", "China"};
     build_header(page, "Network", PAGE_SETTINGS);
-    wifi_status = screen_label(page, "", &lv_font_montserrat_16, TEXT);
+    wifi_status = screen_label(page, "", SA_BODY_FONT, SA_INK);
     lv_obj_set_width(wifi_status, 250);
     lv_obj_set_style_text_align(wifi_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(wifi_status, LV_LABEL_LONG_WRAP);
     lv_obj_align(wifi_status, LV_ALIGN_TOP_MID, 0, STATUS_Y);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     wifi_setup = screen_button(page, 170, BUTTON_HEIGHT, "Set up Wi-Fi", NULL);
     lv_obj_set_style_bg_color(wifi_setup, lv_color_hex(PANEL), 0);
+#else
+    lv_obj_t *setup_label;
+    wifi_setup = screen_button(page, 170, BUTTON_HEIGHT, "Set up Wi-Fi", &setup_label);
+    lv_obj_set_style_bg_color(wifi_setup, lv_color_hex(SA_NAVY), 0);
+    lv_obj_set_style_text_color(setup_label, lv_color_hex(SA_PAPER), 0);
+    lv_obj_set_style_border_width(wifi_setup, 0, 0);
+#endif
     lv_obj_align(wifi_setup, LV_ALIGN_TOP_MID, 0, SETUP_Y);
     lv_obj_add_event_cb(wifi_setup, command_clicked, LV_EVENT_CLICKED, (void *)&setup);
 
-    lv_obj_t *label = screen_label(page, "Voice server", &lv_font_montserrat_16, TEXT);
+    lv_obj_t *label = screen_label(page, "Voice server", SA_BODY_FONT, SA_INK);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, SERVER_TITLE_Y);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    lv_obj_t *segment = screen_surface(page, 248, BUTTON_HEIGHT, BUTTON_HEIGHT / 2, SA_PAPER);
+    lv_obj_set_style_border_width(segment, 1, 0);
+    lv_obj_set_style_border_color(segment, lv_color_hex(SA_LINE), 0);
+    lv_obj_align(segment, LV_ALIGN_TOP_MID, 0, SERVER_OPTIONS_Y);
+#endif
     for (uintptr_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
         lv_obj_t *button = screen_button(page, OPTION_WIDTH, BUTTON_HEIGHT, regions[i], NULL);
-        voice_server_buttons[i] = button;
         lv_obj_align(button, LV_ALIGN_TOP_MID, i == 0 ? -OPTION_OFFSET : OPTION_OFFSET, SERVER_OPTIONS_Y);
         lv_obj_set_style_bg_color(button, lv_color_hex(PANEL), 0);
         lv_obj_set_style_bg_color(button, lv_color_mix(lv_color_hex(TEAL), lv_color_hex(PANEL), LV_OPA_20),
                                   LV_STATE_CHECKED);
         lv_obj_set_style_border_width(button, 2, LV_STATE_CHECKED);
         lv_obj_set_style_border_color(button, lv_color_hex(TEAL), LV_STATE_CHECKED);
+#else
+        lv_obj_t *region_label;
+        lv_obj_t *button = screen_button(segment, OPTION_WIDTH, BUTTON_HEIGHT - 6, regions[i], &region_label);
+        lv_obj_align(button, LV_ALIGN_CENTER, i == 0 ? -OPTION_OFFSET : OPTION_OFFSET, 0);
+        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(SA_PAPER), 0);
+        lv_obj_set_style_bg_color(button, lv_color_hex(SA_NAVY), LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(button, lv_color_hex(SA_INK), 0);
+        lv_obj_set_style_text_color(button, lv_color_hex(SA_PAPER), LV_STATE_CHECKED);
+        lv_obj_remove_local_style_prop(region_label, LV_STYLE_TEXT_COLOR, 0);
+#endif
+        voice_server_buttons[i] = button;
         lv_obj_add_event_cb(button, choose_voice_server, LV_EVENT_CLICKED, (void *)i);
     }
-    voice_server_detail = screen_label(page, "", &lv_font_montserrat_14, MUTED);
+    voice_server_detail = screen_label(page, "", SA_SMALL_FONT, SA_MUTED);
     lv_obj_align(voice_server_detail, LV_ALIGN_TOP_MID, 0, SERVER_DETAIL_Y);
 
-    voice_server_confirmation = screen_surface(page, lv_pct(100), lv_pct(100), 0, BG);
+    voice_server_confirmation = screen_surface(page, lv_pct(100), lv_pct(100), 0, SA_DIALOG_SCRIM);
     lv_obj_add_flag(voice_server_confirmation, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_opa(voice_server_confirmation, LV_OPA_80, 0);
-    lv_obj_t *card = screen_surface(voice_server_confirmation, DIALOG_WIDTH, DIALOG_HEIGHT, 26, PANEL);
+    lv_obj_set_style_bg_opa(voice_server_confirmation, SA_DIALOG_OPA, 0);
+    lv_obj_t *card = screen_surface(voice_server_confirmation, DIALOG_WIDTH, DIALOG_HEIGHT, 26, SA_PAPER);
     lv_obj_center(card);
-    voice_server_confirmation_title = screen_label(card, "", &lv_font_montserrat_16, TEXT);
+    voice_server_confirmation_title = screen_label(card, "", SA_DIALOG_FONT, SA_INK);
     lv_obj_align(voice_server_confirmation_title, LV_ALIGN_TOP_MID, 0, 28);
-    lv_obj_t *detail = screen_label(card, "Device will restart", &lv_font_montserrat_14, MUTED);
+    lv_obj_t *detail = screen_label(card, "Device will restart", SA_SMALL_FONT, SA_MUTED);
     lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 58);
 
     lv_obj_t *cancel = screen_button(card, DIALOG_BUTTON_WIDTH, BUTTON_HEIGHT, "Cancel", NULL);
-    lv_obj_set_style_bg_color(cancel, lv_color_hex(EDGE), 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(SA_CANCEL_FILL), 0);
     lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, -55, -20);
     lv_obj_add_event_cb(cancel, close_voice_server_confirmation, LV_EVENT_CLICKED, NULL);
     lv_obj_t *restart_label;
     lv_obj_t *restart = screen_button(card, DIALOG_BUTTON_WIDTH, BUTTON_HEIGHT, "Restart", &restart_label);
-    lv_obj_set_style_bg_color(restart, lv_color_hex(TEAL), 0);
-    lv_obj_set_style_text_color(restart_label, lv_color_hex(INK), 0);
+    lv_obj_set_style_bg_color(restart, lv_color_hex(SA_PRIMARY_FILL), 0);
+    lv_obj_set_style_text_color(restart_label, lv_color_hex(SA_PRIMARY_TEXT), 0);
     lv_obj_align(restart, LV_ALIGN_BOTTOM_MID, 55, -20);
     lv_obj_add_event_cb(restart, close_voice_server_confirmation, LV_EVENT_CLICKED, restart);
     screen_set_hidden(voice_server_confirmation, true);
@@ -558,23 +638,23 @@ static void build_network(lv_obj_t *page)
 
 #if !defined(SUGARAT_NATIVE_AMOLED_UI)
 static lv_obj_t *shade_tile(lv_obj_t *parent, int x, int y, const char *symbol,
-                            const char *name, bool destructive)
+                            const char *name, uint32_t fill)
 {
-    lv_obj_t *tile = ui_button_create(parent, UI_SHADE_TILE_SIZE, UI_SHADE_TILE_SIZE, UI_DENSE_TOUCH_EXT);
+    lv_obj_t *tile = ui_button_create(parent, UI_SHADE_TILE_W, UI_SHADE_TILE_H, UI_DENSE_TOUCH_EXT);
     lv_obj_align(tile, LV_ALIGN_TOP_MID, x, y);
     lv_obj_set_style_radius(tile, UI_SHADE_TILE_RADIUS, 0);
-    lv_obj_set_style_bg_color(tile, lv_color_hex(destructive ? UI_SHADE_END_TILE_RGB : UI_SHADE_TILE_RGB), 0);
-    lv_obj_set_style_bg_color(tile, lv_color_hex(destructive ? UI_SHADE_END_PRESS_RGB : UI_SHADE_PRESSED_RGB),
-                              LV_STATE_PRESSED);
-    lv_obj_set_style_border_color(tile, lv_color_hex(destructive ? UI_SHADE_END_EDGE_RGB : UI_SHADE_TILE_EDGE_RGB), 0);
-
-    lv_obj_t *badge = screen_surface(tile, UI_SHADE_ICON_SIZE, UI_SHADE_ICON_SIZE, LV_RADIUS_CIRCLE,
-                                     destructive ? UI_DANGER_FILL_RGB : UI_SHADE_ICON_BG_RGB);
-    lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, UI_SHADE_ICON_Y);
-    lv_obj_t *icon = screen_label(badge, symbol, &lv_font_montserrat_24,
-                                   destructive ? UI_DANGER_RGB : UI_SHADE_ICON_RGB);
-    lv_obj_center(icon);
-    lv_obj_t *label = screen_label(tile, name, &lv_font_montserrat_16, TEXT);
+    lv_obj_set_style_border_width(tile, 0, 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(fill), 0);
+    lv_obj_set_style_bg_color(tile, lv_color_mix(lv_color_hex(SA_NAVY), lv_color_hex(fill), 24), LV_STATE_PRESSED);
+    lv_obj_set_style_opa(tile, LV_OPA_COVER, LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(SA_SHADE_DISABLED), LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(tile, lv_color_hex(SA_INK), 0);
+    lv_obj_set_style_text_color(tile, lv_color_hex(SA_SHADE_MUTED), LV_STATE_DISABLED);
+    lv_obj_t *glyph = screen_label(tile, symbol, SA_SHADE_ICON_FONT, SA_INK);
+    lv_obj_remove_local_style_prop(glyph, LV_STYLE_TEXT_COLOR, 0);
+    lv_obj_align(glyph, LV_ALIGN_TOP_MID, 0, UI_SHADE_ICON_Y);
+    lv_obj_t *label = screen_label(tile, name, SA_BODY_FONT, SA_INK);
+    lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, UI_SHADE_LABEL_Y);
     return tile;
 }
@@ -583,26 +663,29 @@ static lv_obj_t *shade_tile(lv_obj_t *parent, int x, int y, const char *symbol,
 static void build_settings(void)
 {
     lv_obj_t *shade = pages[PAGE_SHADE];
+#ifndef SUGARAT_NATIVE_AMOLED_UI
+    sa_shade_background(shade);
+#endif
     lv_obj_add_flag(shade, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(shade, dismiss_shade, LV_EVENT_GESTURE, NULL);
-    lv_obj_t *title = screen_label(shade, "Control center", &lv_font_montserrat_24, TEXT);
+    lv_obj_t *title = screen_label(shade, "Control center", SA_SHADE_TITLE_FONT, SA_SHADE_TITLE_INK);
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 77);
-    lv_obj_t *settings = menu_row(shade, 137, 58, LV_SYMBOL_SETTINGS, "Settings", LILAC);
+    lv_obj_t *settings = menu_row(shade, 137, 58, SA_ICON_SETTINGS, "Settings", LILAC);
     lv_obj_t *done = screen_button(shade, 90, 42, "Done", NULL);
     lv_obj_align(done, LV_ALIGN_TOP_MID, 0, 245);
-    lv_obj_set_style_bg_color(done, lv_color_hex(PANEL), 0);
+    lv_obj_set_style_bg_color(done, lv_color_hex(SA_PAPER), 0);
     lv_obj_add_event_cb(done, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_HOME);
 #else
     lv_obj_remove_flag(shade, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UI_SHADE_TITLE_Y);
     const int second_row = UI_SHADE_GRID_Y + UI_SHADE_TILE_STEP;
-    lv_obj_t *settings = shade_tile(shade, -UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, LV_SYMBOL_SETTINGS, "Settings", false);
-    lv_obj_t *quick_manual = shade_tile(shade, UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, LV_SYMBOL_SHUFFLE, "Servos", false);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, UI_SHADE_TITLE_Y);
+    lv_obj_t *settings = shade_tile(shade, -UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, SA_ICON_SETTINGS, "Settings", SA_TILE_PAPER);
+    lv_obj_t *quick_manual = shade_tile(shade, UI_SHADE_TILE_OFFSET, UI_SHADE_GRID_Y, SA_ICON_MANUAL, "Servos", SA_BLUE);
     lv_obj_add_event_cb(quick_manual, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_MANUAL);
-    lv_obj_t *quick_network = shade_tile(shade, -UI_SHADE_TILE_OFFSET, second_row, LV_SYMBOL_WIFI, "Network", false);
+    lv_obj_t *quick_network = shade_tile(shade, -UI_SHADE_TILE_OFFSET, second_row, SA_ICON_NETWORK, "Network", SA_SAGE);
     lv_obj_add_event_cb(quick_network, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_NETWORK);
-    shade_hangup = shade_tile(shade, UI_SHADE_TILE_OFFSET, second_row, LV_SYMBOL_CALL, "End call", true);
+    shade_hangup = shade_tile(shade, UI_SHADE_TILE_OFFSET, second_row, SA_ICON_END, "End call", SA_ROSE);
     lv_obj_add_event_cb(shade_hangup, hang_up, LV_EVENT_CLICKED, NULL);
     screen_mark_enabled(shade_hangup, false);
 #endif
@@ -610,21 +693,24 @@ static void build_settings(void)
 
     lv_obj_t *page = pages[PAGE_SETTINGS];
     build_header(page, "Settings", PAGE_SHADE);
-    lv_obj_t *sound = menu_row(page, UI_MENU_START_Y, UI_MENU_ROW_H, LV_SYMBOL_VOLUME_MAX, "Volume", TEAL);
+    lv_obj_t *sound = menu_row(page, UI_MENU_START_Y, UI_MENU_ROW_H, SA_ICON_VOLUME, "Volume", TEAL);
     lv_obj_add_event_cb(sound, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_VOLUME);
-    lv_obj_t *light = menu_row(page, UI_MENU_START_Y + UI_MENU_STEP_Y, UI_MENU_ROW_H, LV_SYMBOL_EYE_OPEN, "Brightness", AMBER);
+    lv_obj_t *light = menu_row(page, UI_MENU_START_Y + UI_MENU_STEP_Y, UI_MENU_ROW_H, SA_ICON_BRIGHTNESS, "Brightness", AMBER);
     lv_obj_add_event_cb(light, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_BRIGHTNESS);
-    lv_obj_t *sessions = menu_row(page, UI_MENU_START_Y + 2 * UI_MENU_STEP_Y, UI_MENU_ROW_H, LV_SYMBOL_EDIT, "Sessions", LILAC);
+    lv_obj_t *sessions = menu_row(page, UI_MENU_START_Y + 2 * UI_MENU_STEP_Y, UI_MENU_ROW_H, SA_ICON_CONVERSATIONS, "Sessions", LILAC);
     lv_obj_add_event_cb(sessions, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_SESSIONS);
-    lv_obj_t *manual = menu_row(page, UI_MENU_START_Y + 3 * UI_MENU_STEP_Y, UI_MENU_ROW_H, LV_SYMBOL_LIST, "Manual control", TEAL);
+    lv_obj_t *manual = menu_row(page, UI_MENU_START_Y + 3 * UI_MENU_STEP_Y, UI_MENU_ROW_H, SA_ICON_MANUAL_ROW, "Manual control", TEAL);
     lv_obj_add_event_cb(manual, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_MANUAL);
-    lv_obj_t *network = menu_row(page, UI_MENU_START_Y + 4 * UI_MENU_STEP_Y, UI_MENU_ROW_H, LV_SYMBOL_WIFI, "Network", LILAC);
+    lv_obj_t *network = menu_row(page, UI_MENU_START_Y + 4 * UI_MENU_STEP_Y, UI_MENU_ROW_H, SA_ICON_NETWORK, "Network", LILAC);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    lv_obj_set_style_border_width(network, 0, 0);
+#endif
     lv_obj_add_event_cb(network, navigate, LV_EVENT_CLICKED, (void *)(uintptr_t)PAGE_NETWORK);
 
     build_network(pages[PAGE_NETWORK]);
-    build_level_page(pages[PAGE_VOLUME], &volume, 0, "Volume", LV_SYMBOL_VOLUME_MAX, TEAL);
+    build_level_page(pages[PAGE_VOLUME], &volume, 0, "Volume", SA_ICON_VOLUME, SA_VOLUME_FILL);
     build_level_page(pages[PAGE_BRIGHTNESS], &brightness, SUGARAT_BRIGHTNESS_MIN,
-                     "Brightness", LV_SYMBOL_EYE_OPEN, UI_LEVEL_BRIGHTNESS_RGB);
+                     "Brightness", SA_ICON_BRIGHTNESS, SA_BRIGHTNESS_FILL);
     build_header(pages[PAGE_SESSIONS], "Sessions", PAGE_SETTINGS);
     screen_conversations_build(pages[PAGE_SESSIONS]);
 }
@@ -640,7 +726,16 @@ esp_err_t screen_init(bool touch_ready)
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     for (int i = 0; i < PAGE_COUNT; ++i) {
         const int size = i == PAGE_HOME ? SCREEN_SIZE : SECONDARY_PAGE_SIZE;
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
         pages[i] = screen_surface(root, size, size, 0, BG);
+#else
+        const uint32_t fill = i == PAGE_HOME ? BG : (i == PAGE_SHADE ? SA_SHADE_TOP : SA_PAPER);
+        pages[i] = screen_surface(root, size, size, 0, fill);
+        if (i == PAGE_SHADE) {
+            lv_obj_set_style_bg_grad_color(pages[i], lv_color_hex(SA_SHADE), 0);
+            lv_obj_set_style_bg_grad_dir(pages[i], LV_GRAD_DIR_VER, 0);
+        }
+#endif
         lv_obj_set_pos(pages[i], page_origin((page_t)i), page_origin((page_t)i));
         screen_set_hidden(pages[i], i != PAGE_HOME);
     }
@@ -656,7 +751,11 @@ esp_err_t screen_init(bool touch_ready)
     lv_obj_add_flag(home_grab, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_add_event_cb(home_grab, swipe_home, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(home_grab, swipe_home, LV_EVENT_PRESSING, NULL);
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_obj_t *home_indicator = screen_surface(home_grab, 40, 4, LV_RADIUS_CIRCLE, MUTED);
+#else
+    lv_obj_t *home_indicator = screen_surface(home_grab, 32, 3, LV_RADIUS_CIRCLE, SA_SLIDER);
+#endif
     lv_obj_align(home_indicator, LV_ALIGN_BOTTOM_MID, 0, -9);
     screen_set_hidden(home_grab, true);
     return ESP_OK;
@@ -664,15 +763,15 @@ esp_err_t screen_init(bool touch_ready)
 
 static void show_receiver(const manual_control_view_t *state, bool touch_ready)
 {
-    uint32_t tint = state->online ? TEAL : AMBER;
+    uint32_t tint = state->online ? SA_STATUS : SA_AMBER_INK;
     if (!touch_ready) {
         lv_label_set_text(receiver_status, "Touchscreen unavailable");
-        tint = RED;
+        tint = SA_DANGER;
     } else if (!state->online) {
         lv_label_set_text(receiver_status, "Finding receiver...");
     } else if (state->pending) {
         lv_label_set_text(receiver_status, "Sending to receiver...");
-        tint = MUTED;
+        tint = SA_MUTED;
     } else if (state->moving) {
         lv_label_set_text_fmt(receiver_status, "Moving to %c", 'A' + state->position);
     } else if (state->receiver_channel != 0) {
@@ -715,7 +814,8 @@ static void update_manual(const screen_state_t *state)
         }
     }
     if (!has_state || view->angle_limit_deg != previous->angle_limit_deg) {
-        lv_label_set_text_fmt(angle_caption, "B angle (0-%u" UI_ANGLE_UNIT ")", (unsigned)view->angle_limit_deg);
+        lv_label_set_text_fmt(angle_caption, "B angle (0" UI_ANGLE_RANGE_SEPARATOR "%u" UI_ANGLE_UNIT ")",
+                              (unsigned)view->angle_limit_deg);
         lv_slider_set_range(angle.slider, 0, view->angle_limit_deg / SERVO_ANGLE_INCREMENT);
     }
     if (!has_state || view->light != previous->light || view->online != previous->online ||
@@ -778,7 +878,7 @@ void screen_update(const screen_state_t *state)
 
 screen_action_t screen_poll(void)
 {
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
+#if defined(ESP_PLATFORM)
     uint32_t wait_ms = lv_timer_handler();
     if (wait_ms > 15) wait_ms = 15; // Keep state polling and ESP-NOW responsive, including idle screens.
     if (wait_ms == 0) wait_ms = 1;
@@ -791,7 +891,7 @@ screen_action_t screen_poll(void)
     return selected;
 }
 
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
+#if defined(ESP_PLATFORM)
 void screen_wait(void)
 {
     screen_port_wait_until(next_poll_us);

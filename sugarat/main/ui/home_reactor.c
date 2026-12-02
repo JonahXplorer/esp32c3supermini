@@ -1,5 +1,7 @@
 #include "home_screen.h"
+#include "art_asset.h"
 #include "ui_theme.h"
+#include "brand_fonts.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -15,20 +17,9 @@ extern const uint8_t idle_pixels[] asm("_binary_reactor_idle_rgb565_start");
 extern const uint8_t core_pixels[] asm("_binary_reactor_core_rgb565a8_start");
 extern const uint8_t ring_pixels[] asm("_binary_reactor_ring_rgb565a8_start");
 #else
-#include <stdio.h>
-
 _Alignas(LV_DRAW_BUF_ALIGN) static uint8_t idle_pixels[IDLE_BYTES];
 _Alignas(LV_DRAW_BUF_ALIGN) static uint8_t core_pixels[CORE_BYTES];
 _Alignas(LV_DRAW_BUF_ALIGN) static uint8_t ring_pixels[RING_BYTES];
-
-static bool read_art(const char *path, uint8_t *data, size_t size)
-{
-    FILE *file = fopen(path, "rb");
-    if (!file) return false;
-    const bool complete = fread(data, 1, size, file) == size && fgetc(file) == EOF;
-    fclose(file);
-    return complete;
-}
 #endif
 
 static const lv_image_dsc_t idle_art = {
@@ -107,11 +98,11 @@ static void update_lights(home_screen_t *s, const home_snapshot_t *snapshot)
               snapshot->call_active ? UI_REACTOR_RING_EASE_MS : UI_REACTOR_SHUTDOWN_MS);
 }
 
-static lv_obj_t *make_light(lv_obj_t *parent, const lv_image_dsc_t *art, int origin)
+static lv_obj_t *make_light(lv_obj_t *parent, const lv_image_dsc_t *art)
 {
     lv_obj_t *image = lv_image_create(parent);
     lv_image_set_src(image, art);
-    lv_obj_set_pos(image, origin, origin);
+    lv_obj_set_pos(image, UI_CENTER - art->header.w / 2, UI_REACTOR_CENTER_Y - art->header.h / 2);
     lv_obj_set_style_image_opa(image, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
     return image;
@@ -156,9 +147,9 @@ home_screen_t *home_screen_create(lv_obj_t *parent, home_action_cb_t on_action, 
     (void)on_action;
     (void)context;
 #if !defined(ESP_PLATFORM)
-    if (!read_art(SUGARAT_ART_DIR "/reactor_idle.rgb565", idle_pixels, sizeof(idle_pixels)) ||
-        !read_art(SUGARAT_ART_DIR "/reactor_core.rgb565a8", core_pixels, sizeof(core_pixels)) ||
-        !read_art(SUGARAT_ART_DIR "/reactor_ring.rgb565a8", ring_pixels, sizeof(ring_pixels))) return NULL;
+    if (!ui_read_art(SUGARAT_ART_DIR "/reactor_idle.rgb565", idle_pixels, sizeof(idle_pixels)) ||
+        !ui_read_art(SUGARAT_ART_DIR "/reactor_core.rgb565a8", core_pixels, sizeof(core_pixels)) ||
+        !ui_read_art(SUGARAT_ART_DIR "/reactor_ring.rgb565a8", ring_pixels, sizeof(ring_pixels))) return NULL;
 #endif
     home_screen_t *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
@@ -168,24 +159,31 @@ home_screen_t *home_screen_create(lv_obj_t *parent, home_action_cb_t on_action, 
     lv_obj_t *background = lv_image_create(s->root);
     lv_image_set_src(background, &idle_art);
     lv_obj_remove_flag(background, LV_OBJ_FLAG_CLICKABLE);
-    s->core_light.image = make_light(s->root, &core_art, UI_REACTOR_LIGHT_ORIGIN);
-    s->ring_light.image = make_light(s->root, &ring_art, UI_REACTOR_RING_ORIGIN);
+    s->core_light.image = make_light(s->root, &core_art);
+    s->ring_light.image = make_light(s->root, &ring_art);
 
     s->notice = plain(s->root, 0, 0, UI_REACTOR_NOTICE_W, LV_SIZE_CONTENT);
-    lv_obj_center(s->notice);
-    lv_obj_set_style_radius(s->notice, UI_RADIUS, 0);
+    lv_obj_align(s->notice, LV_ALIGN_CENTER, 0, -4);
+    lv_obj_set_style_radius(s->notice, UI_REACTOR_NOTICE_RADIUS, 0);
     lv_obj_set_style_bg_color(s->notice, lv_color_hex(UI_REACTOR_NOTICE_RGB), 0);
     lv_obj_set_style_bg_opa(s->notice, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(s->notice, UI_PAD, 0);
+    lv_obj_set_style_pad_hor(s->notice, UI_REACTOR_NOTICE_H_PAD, 0);
+    lv_obj_set_style_pad_ver(s->notice, UI_REACTOR_NOTICE_V_PAD, 0);
+    lv_obj_set_style_shadow_width(s->notice, 14, 0);
+    lv_obj_set_style_shadow_offset_y(s->notice, 5, 0);
+    lv_obj_set_style_shadow_color(s->notice, lv_color_hex(UI_REACTOR_NOTICE_SHADE_RGB), 0);
+    lv_obj_set_style_shadow_opa(s->notice, LV_OPA_30, 0);
     lv_obj_set_style_pad_row(s->notice, UI_GAP, 0);
     lv_obj_set_flex_flow(s->notice, LV_FLEX_FLOW_COLUMN);
-    s->title = notice_label(s->notice, UI_FONT_TITLE, UI_TEXT);
-    s->code = notice_label(s->notice, UI_FONT_CODE, UI_TEXT);
-    s->hint = notice_label(s->notice, UI_FONT_SMALL, UI_TEXT_DIM);
+    s->title = notice_label(s->notice, SA_TITLE_FONT, lv_color_hex(UI_REACTOR_NOTICE_TITLE_RGB));
+    s->code = notice_label(s->notice, SA_NUMBER_FONT, lv_color_hex(UI_REACTOR_NOTICE_CODE_RGB));
+    lv_obj_set_style_text_letter_space(s->code, 2, 0);
+    s->hint = notice_label(s->notice, SA_SMALL_FONT, lv_color_hex(UI_REACTOR_NOTICE_HINT_RGB));
     lv_obj_add_flag(s->notice, LV_OBJ_FLAG_HIDDEN);
 
     s->header = plain(s->root, 0, 0, UI_SIZE, UI_HEADER_H);
-    lv_obj_t *handle = plain(s->header, UI_CENTER - UI_HANDLE_W / 2, UI_HANDLE_Y, UI_HANDLE_W, UI_HANDLE_H);
+    lv_obj_t *handle = plain(s->header, UI_CENTER - UI_REACTOR_HANDLE_W / 2, UI_REACTOR_HANDLE_Y,
+                             UI_REACTOR_HANDLE_W, UI_REACTOR_HANDLE_H);
     lv_obj_set_style_radius(handle, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(handle, lv_color_hex(UI_REACTOR_GRAB_RGB), 0);
     lv_obj_set_style_bg_opa(handle, LV_OPA_70, 0);

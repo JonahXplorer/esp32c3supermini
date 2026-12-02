@@ -5,7 +5,11 @@
 #include <string.h>
 
 static uint32_t now_ms;
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
 enum { FRAME_MS = 33, MOTION_FRAMES = 48 };
+#else
+enum { FRAME_MS = UI_FRAME_PERIOD_MS, MOTION_FRAMES = 96 };
+#endif
 static uint16_t framebuffer[UI_SIZE * UI_SIZE];
 static uint16_t draw_buffer[UI_SIZE * UI_SIZE], draw_buffer_b[UI_SIZE * UI_SIZE];
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
@@ -200,16 +204,25 @@ static void tap(lv_indev_t *input, int x, int y)
     advance(210);
 }
 
-static void swipe_vertical(lv_indev_t *input, int x, int y, int distance)
+static void drag(lv_indev_t *input, lv_point_t start, lv_point_t end, bool return_to_start)
 {
-    pointer = (lv_point_t){x, y};
+    pointer = start;
     pressed = true;
     lv_indev_read(input);
-    pointer.y += distance;
+    pointer = end;
     lv_indev_read(input);
+    if (return_to_start) {
+        pointer = start;
+        lv_indev_read(input);
+    }
     pressed = false;
     lv_indev_read(input);
     advance(210);
+}
+
+static void swipe_vertical(lv_indev_t *input, int x, int y, int distance)
+{
+    drag(input, (lv_point_t){x, y}, (lv_point_t){x, y + distance}, false);
 }
 
 static bool visible_label(lv_obj_t *obj, const char *text)
@@ -238,7 +251,7 @@ static void render_settings(const char *folder)
 
     const int left = UI_CENTER - UI_SHADE_TILE_OFFSET;
     const int right = UI_CENTER + UI_SHADE_TILE_OFFSET;
-    const int first_row = UI_SHADE_GRID_Y + UI_SHADE_TILE_SIZE / 2;
+    const int first_row = UI_SHADE_GRID_Y + UI_SHADE_TILE_H / 2;
     const int second_row = first_row + UI_SHADE_TILE_STEP;
     lv_obj_t *root = lv_screen_active();
     require(!visible_label(root, "Start call"), "The standby illustration has no call caption");
@@ -259,12 +272,17 @@ static void render_settings(const char *folder)
     require(visible_label(root, "End call"), "The shade offers hangup during the call");
     require(!visible_label(root, "Done"), "The shade is dismissed by gesture");
     save(folder, "device_control_center_call");
+    const lv_point_t hangup_tile = {right, second_row};
+    const lv_point_t network_tile = {left, second_row};
+    drag(input, hangup_tile, network_tile, false);
+    require(visible_label(root, "Control center") && screen_poll().kind == SCREEN_NONE,
+            "Releasing over another tile activates neither tile");
     swipe_vertical(input, right, second_row, -75);
     require(!visible_label(root, "Control center") && screen_poll().kind == SCREEN_NONE,
             "An upward swipe over an active tile dismisses the shade without invoking it");
     swipe_vertical(input, UI_CENTER, 29, 43);
-    tap(input, right, second_row);
-    require(screen_poll().kind == SCREEN_END_CALL, "The shade ends the voice call");
+    drag(input, hangup_tile, network_tile, true);
+    require(screen_poll().kind == SCREEN_END_CALL, "Releasing back inside the original tile ends the call");
     require(!visible_label(root, "Control center"), "Hangup returns to the reactor");
 
     screen_state_t setup = state;
@@ -302,6 +320,10 @@ static void render_settings(const char *folder)
     tap(input, left, first_row);
     require(visible_label(root, "Brightness") && visible_label(root, "Manual control"), "Open Settings");
     save(folder, "device_settings");
+    const int volume_row = UI_MENU_START_Y + UI_MENU_ROW_H / 2;
+    drag(input, (lv_point_t){UI_CENTER, volume_row}, (lv_point_t){UI_CENTER, volume_row + UI_MENU_STEP_Y}, false);
+    require(visible_label(root, "Settings") && screen_poll().kind == SCREEN_NONE,
+            "Releasing outside a settings row keeps the settings list open");
 
     static const char *const pages[] = {"Volume", "Brightness", "Sessions", "Manual control", "Network"};
     static const char *const names[] = {"device_volume", "device_brightness", "device_sessions", "device_manual", "device_network"};
@@ -329,7 +351,7 @@ static void render_settings(const char *folder)
         tap(input, 90, 66);
     }
     lv_indev_delete(input);
-    puts("PASS: Display-only core, Control center grid and swipe, hangup, Wi-Fi setup, and Position B");
+    puts("PASS: Display-only core, Control center swipe, button release boundaries, Wi-Fi setup, and Position B");
 }
 
 static void render_reactor_motion(home_screen_t *screen, const char *folder, FILE *metrics)
@@ -341,11 +363,11 @@ static void render_reactor_motion(home_screen_t *screen, const char *folder, FIL
         unsigned frames;
         bool playback;
     } parts[] = {
-        {"ignition", SUGARAT_VOICE_OPENING, 12, false},
-        {"listening", SUGARAT_VOICE_IN_CALL, 48, false},
-        {"reply", SUGARAT_VOICE_IN_CALL, 48, true},
-        {"return_to_listening", SUGARAT_VOICE_IN_CALL, 32, false},
-        {"hangup", SUGARAT_VOICE_ENDING, 20, false},
+        {"ignition", SUGARAT_VOICE_OPENING, 24, false},
+        {"listening", SUGARAT_VOICE_IN_CALL, 96, false},
+        {"reply", SUGARAT_VOICE_IN_CALL, 96, true},
+        {"return_to_listening", SUGARAT_VOICE_IN_CALL, 64, false},
+        {"hangup", SUGARAT_VOICE_ENDING, 40, false},
     };
     const screen_state_t ready = mock_state(SUGARAT_VOICE_READY);
     home_snapshot_t snapshot = home_presenter_snapshot(&ready, 0);
@@ -355,7 +377,7 @@ static void render_reactor_motion(home_screen_t *screen, const char *folder, FIL
     for (unsigned part = 0; part < sizeof(parts) / sizeof(*parts); ++part) {
         screen_state_t state = mock_state(parts[part].phase);
         for (unsigned i = 0; i < parts[part].frames; ++i) {
-            const uint8_t level = levels[i / 4 % (sizeof(levels) / sizeof(*levels))];
+            const uint8_t level = levels[i / 8 % (sizeof(levels) / sizeof(*levels))];
             state.voice.level = parts[part].playback && level < 15 ? 15 : level;
             snapshot = home_presenter_snapshot(&state, parts[part].playback ? state.voice.level : 0);
             reset_stats();
@@ -367,8 +389,8 @@ static void render_reactor_motion(home_screen_t *screen, const char *folder, FIL
             sample(metrics, name, i);
             snprintf(name, sizeof(name), "reactor_%s_%02u", parts[part].name, i);
             save(folder, name);
-            if (i == 13 && part == 1) save(folder, "device_listening");
-            if (i == 13 && parts[part].playback) save(folder, "device_speaking");
+            if (i == 26 && part == 1) save(folder, "device_listening");
+            if (i == 26 && parts[part].playback) save(folder, "device_speaking");
         }
     }
 }

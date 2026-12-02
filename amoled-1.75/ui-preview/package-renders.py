@@ -11,8 +11,10 @@ source, output = map(Path, sys.argv[1:3])
 amoled = sys.argv[3] == "AMOLED"
 size = 466 if amoled else 360
 header_height = 104 if amoled else 72
-motion_bounds = (129, 110, 337, 318) if amoled else (76, 76, 284, 284)
-design = "A / Orbit" if amoled else "Jarvis Reactor"
+motion_bounds = (129, 110, 337, 318) if amoled else (126, 118, 234, 226)
+tokens = (Path(__file__).resolve().parents[2] / "sugarat/main/ui/ui_theme.h").read_text(encoding="utf-8")
+frame_ms = 33 if amoled else int(re.search(r"#define UI_FRAME_PERIOD_MS\s+(\d+)", tokens)[1])
+design = "A / Orbit" if amoled else "Sugar At / Agent Link"
 gap = 24
 cell_w, cell_h = size + 34, size + 70
 states = list(csv.DictReader((source / "device-states.csv").open()))
@@ -33,25 +35,35 @@ centre = (size - 1) / 2
 outside = [(px, py) for py in range(size) for px in range(size)
            if (px - centre) ** 2 + (py - centre) ** 2 > (size / 2) ** 2]
 
-def check_round(screen, name):
+def check_round(screen, name, background=None):
     assert screen.size == (size, size)
     pixels = screen.load()
-    base = pixels[0, 0]
-    assert all(pixels[x, y] == base for x, y in outside), f"Round glass clips {name}"
+    if background is None:
+        assert all(pixels[x, y] == pixels[0, 0] for x, y in outside), f"Round glass clips {name}"
+    else:
+        # Wallpaper follows the square framebuffer. Overlays must stay inside the glass.
+        art = background.load()
+        assert all(pixels[x, y] == art[x, y] for x, y in outside), f"Round glass clips {name}"
 
+home_background = None if amoled else Image.open(output / "device_08_ready.png")
 for i, row in enumerate(states):
     x, y = gap + i % 4 * cell_w, 64 + i // 4 * cell_h
     draw.text((x, y), f"{i:02}  {row['phase'].upper()}", font=small, fill="#9baaa7")
     with Image.open(output / (row["file"] + ".png")) as screen:
-        check_round(screen, row['phase'])
+        check_round(screen, row['phase'], home_background)
         sheet.paste(screen, (x, y + 32), mask)
+if home_background is not None:
+    home_background.close()
 sheet.save(output / "A-device-states-native.png")
 if not amoled:
-    for name, preview in [("device_08_ready", "Sugarat-home-round"), ("device_speaking", "Sugarat-reply-round"),
-                          ("device_control_center_call", "Sugarat-control-center-round"),
-                          ("device_control_center", "Sugarat-control-center-idle-round")]:
-        with Image.open(output / (name + ".png")) as frame:
-            check_round(frame, name)
+    for name, preview, background in [
+        ("device_08_ready", "Sugarat-home-round", "device_08_ready"),
+        ("device_speaking", "Sugarat-reply-round", "device_08_ready"),
+        ("device_control_center_call", "Sugarat-control-center-round", "device_control_center"),
+        ("device_control_center", "Sugarat-control-center-idle-round", "device_control_center"),
+    ]:
+        with Image.open(output / (name + ".png")) as frame, Image.open(output / (background + ".png")) as art:
+            check_round(frame, name, art)
             frame.putalpha(mask)
             frame.save(output / (preview + ".png"))
     pages = ["settings", "volume", "brightness", "sessions", "manual", "network"]
@@ -99,20 +111,21 @@ else:
             parts.setdefault(name, []).append(frame)
             frames.append(frame)
     # This square lies entirely inside the masked-off LED ring opening.
-    core_box = (156, 156, 204, 204)
+    core_box = (168, 168, 192, 192)
     listening = parts["reactor_listening"]
     core = listening[0].crop(core_box).tobytes()
     assert all(frame.crop(core_box).tobytes() == core for frame in listening)
     assert len({frame.crop(motion_bounds).tobytes() for frame in listening}) > 1
     assert all(frame.crop(core_box).tobytes() == core for frame in parts["reactor_return_to_listening"][-10:])
     center = (size // 2, size // 2)
-    idle_blue = frames[0].getpixel(center)[2]
-    listening_blue = listening[0].getpixel(center)[2]
-    reply_blue = parts["reactor_reply"][-1].getpixel(center)[2]
-    assert idle_blue < listening_blue < reply_blue
-    hangup = [frame.getpixel(center)[2] for frame in parts["reactor_hangup"]]
+    def core_brightness(frame):
+        return sum(frame.getpixel(center))
+
+    idle_brightness = core_brightness(frames[0])
+    assert idle_brightness < core_brightness(listening[0]) < core_brightness(parts["reactor_reply"][-1])
+    hangup = [core_brightness(frame) for frame in parts["reactor_hangup"]]
     assert hangup == sorted(hangup, reverse=True) and len(set(hangup)) > 4
-    assert hangup[-1] == idle_blue and frames[-1].tobytes() == frames[0].tobytes()
+    assert hangup[-1] == idle_brightness and frames[-1].tobytes() == frames[0].tobytes()
 
     # Sample the stationary casing once and give the changing light more palette entries.
     samples = frames[1::4]
@@ -127,7 +140,9 @@ else:
     frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
     for frame in frames:
         frame.paste(255, (0, 0, size, size), outside_mask)
-    durations = [[30, 30, 40][i % 3] for i in range(len(frames) - 1)]
+    # Round the cumulative timeline because GIF stores delays in units of 10 ms.
+    ticks = [(i * frame_ms + 5) // 10 for i in range(len(frames))]
+    durations = [(later - earlier) * 10 for earlier, later in zip(ticks, ticks[1:])]
     frames[0].save(output / "Sugarat-reactor-motion.gif", save_all=True, append_images=frames[1:],
                    duration=[500] + durations, loop=0, disposal=1, transparency=255, optimize=False)
 with Image.open(output / "device_listening.png") as a, Image.open(output / "device_speaking.png") as b:
@@ -141,8 +156,10 @@ maximum = max(float(r["screen_percent"]) for r in rows)
 if amoled:
     assert maximum == 100
 else:
-    assert 0 < maximum <= 34, maximum
-tokens = (Path(__file__).resolve().parents[2] / "sugarat/main/ui/ui_theme.h").read_text(encoding="utf-8")
+    left, top, right, bottom = motion_bounds
+    # Allow one pixel around the layer and even-column alignment on the panel.
+    max_motion_percent = (right - left + 2) * (bottom - top + 2) / size**2 * 100
+    assert 0 < maximum <= max_motion_percent, maximum
 colors = dict(re.findall(r"#define\s+(UI_\w+)_RGB\s+0x([A-Fa-f0-9]{6})\b", tokens))
 backgrounds = re.findall(r"#define\s+UI_BG_RGB\s+0x([A-Fa-f0-9]{6})\b", tokens)
 colors["UI_BG"] = backgrounds[0 if amoled else 1]
@@ -153,13 +170,20 @@ def luminance(token):
 ratios = {}
 contrast_pairs = [("UI_TEXT", "UI_BG"), ("UI_TEXT_DIM", "UI_BG"), ("UI_TEXT", "UI_SURFACE_PRESSED")]
 if not amoled:
-    contrast_pairs.extend([("UI_TEXT", "UI_REACTOR_NOTICE"), ("UI_TEXT_DIM", "UI_REACTOR_NOTICE")])
+    palette = (Path(__file__).resolve().parents[2] / "sugarat/main/ui/agent_menu_palette.h").read_text(encoding="utf-8")
+    colors.update(re.findall(r"\b(SA_\w+) = 0x([A-Fa-f0-9]{6})\b", palette))
+    contrast_pairs.extend([
+        ("UI_REACTOR_NOTICE_TITLE", "UI_REACTOR_NOTICE"),
+        ("UI_REACTOR_NOTICE_HINT", "UI_REACTOR_NOTICE"),
+        ("SA_INK", "SA_PAPER"), ("SA_MUTED", "SA_PAPER"), ("SA_PAPER", "SA_NAVY"),
+        ("SA_INK", "SA_BLUE"), ("SA_INK", "SA_SAGE"), ("SA_INK", "SA_ROSE"),
+    ])
 for ink, bg in contrast_pairs:
     lo, hi = sorted([luminance(ink), luminance(bg)])
     ratios[f"{ink}/{bg}"] = round((hi + .05) / (lo + .05), 2)
 assert min(ratios.values()) >= 4.5
 report = {"design": design, "lvgl": "9.2.2", "resolution": [size, size], "device_phases": len(states),
-          "simulation_step_ms": 33, "gif_fps": 30,
+          "simulation_step_ms": frame_ms, "gif_fps": round(1000 / frame_ms),
           "render_mode": "direct_full_transfer" if amoled else "partial_two_full_screen_buffers",
           "max_animation_flush_percent": maximum,
           "contrast": ratios, "checks": {"all_device_phases_rendered": True, "round_glass_safe": True,
@@ -167,6 +191,7 @@ report = {"design": design, "lvgl": "9.2.2", "resolution": [size, size], "device
           "no_fake_battery": True, "stationary_no_refresh": True, "button_guards": True}}
 if not amoled:
     report["checks"]["settings_touch_navigation"] = True
+    report["checks"]["button_release_inside_original_target"] = True
     report["checks"]["display_only_core_and_shade_hangup"] = True
     report["checks"]["one_flush_per_reactor_update"] = True
     report["checks"]["one_submission_per_full_screen"] = True

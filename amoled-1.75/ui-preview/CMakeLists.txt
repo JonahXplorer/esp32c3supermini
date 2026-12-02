@@ -25,7 +25,10 @@ target_compile_definitions(amoled_ui_preview PRIVATE SUGARAT_NATIVE_AMOLED_UI=1)
 add_preview(sugarat_ui_preview home_reactor.c)
 target_compile_definitions(sugarat_ui_preview PRIVATE SUGARAT_ART_DIR="${SUGARAT}/main/ui/assets")
 set_target_properties(sugarat_ui_preview PROPERTIES EXCLUDE_FROM_ALL TRUE)
-target_sources(sugarat_ui_preview PRIVATE sugarat_mocks.c "${SUGARAT}/main/screen.c" "${SUGARAT}/main/screen_conversations.c")
+target_sources(sugarat_ui_preview PRIVATE sugarat_mocks.c
+    "${SUGARAT}/main/screen.c" "${SUGARAT}/main/screen_conversations.c"
+    "${SUGARAT}/main/ui/brand_fonts.c" "${SUGARAT}/main/ui/agent_menu_icons.c"
+    "${SUGARAT}/main/ui/shade_art.c")
 target_include_directories(sugarat_ui_preview PRIVATE "${SUGARAT}/components/sugarat_board"
     "${SUGARAT}/third_party/agent_link/include" ../../common/servo_radio)
 if(MSVC)

@@ -19,7 +19,7 @@
 #include "screen_port.h"
 #endif
 
-enum { UI_TICK_MS = 15, VOICE_STATUS_US = 100000, WIFI_STATUS_US = 1000000, UI_STACK_BYTES = 8192 };
+enum { VOICE_STATUS_US = 100000, WIFI_STATUS_US = 1000000, UI_STACK_BYTES = 8192 };
 
 static const char *TAG = "sugarat";
 
@@ -114,11 +114,7 @@ static void ui_task(void *context)
             }
         }
         manual_control_update(screen_manual_is_open(), call_active, action, &state.manual);
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
         screen_wait();
-#else
-        vTaskDelay(pdMS_TO_TICKS(UI_TICK_MS));
-#endif
     }
 }
 

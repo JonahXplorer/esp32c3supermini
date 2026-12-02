@@ -6,6 +6,21 @@ static lv_style_t base, pressed, disabled, checked;
 static lv_style_transition_dsc_t transition;
 static bool initialized;
 
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+static void check_click_position(lv_event_t *event)
+{
+    lv_indev_t *input = lv_event_get_indev(event);
+    if (!input || lv_indev_get_type(input) != LV_INDEV_TYPE_POINTER) return;
+
+    lv_point_t release;
+    lv_indev_get_point(input, &release);
+    if (!lv_obj_hit_test(lv_event_get_current_target_obj(event), &release)) {
+        // Keep press lock for gestures and prevent a drag from selecting a neighboring button.
+        lv_event_stop_processing(event);
+    }
+}
+#endif
+
 static void init_styles(void)
 {
     if (initialized) return;
@@ -40,5 +55,8 @@ lv_obj_t *ui_button_create(lv_obj_t *parent, int width, int height, int touch_ma
     lv_obj_add_style(button, &pressed, LV_STATE_PRESSED);
     lv_obj_add_style(button, &disabled, LV_STATE_DISABLED);
     lv_obj_add_style(button, &checked, LV_STATE_CHECKED);
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    lv_obj_add_event_cb(button, check_click_position, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);
+#endif
     return button;
 }

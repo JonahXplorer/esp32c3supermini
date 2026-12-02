@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="{{LANGUAGE}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sugar At · Wi-Fi</title>
+<link rel="stylesheet" href="/agent-link-v1.css">
+<style>
+#lang{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.en{display:none}#lang:checked~.card .zh{display:none}#lang:checked~.card .en{display:inline}
+</style>
+</head>
+<body>
+<input id="lang" type="checkbox" aria-label="English / 中文" onchange="render()" {{LANG_CHECKED}}>
+<main class="card">
+<header class="mast"><label class="langbtn" for="lang"><span class="zh" lang="zh-CN">English</span><span class="en" lang="en">中文</span></label><span class="brand" role="img" aria-label="Sugar At"></span></header>
+<div class="spin" id="sp" aria-hidden="true"></div>
+<div role="status"><h1 id="t"><span class="zh" lang="zh-CN">正在连接…</span><span class="en" lang="en">Connecting…</span></h1>
+<p class="status" id="m"><span class="zh" lang="zh-CN">设备正在接入 Wi-Fi，请保持本页打开。</span><span class="en" lang="en">The device is joining Wi-Fi. Keep this page open.</span></p></div>
+<a class="cta" id="retry" href="/" hidden><span class="zh" lang="zh-CN">重新选择 Wi-Fi</span><span class="en" lang="en">Choose Wi-Fi again</span></a>
+<section class="after">
+<h2><span class="zh" lang="zh-CN">设备设置</span><span class="en" lang="en">Device setup</span></h2>
+<ol>
+<li><span class="zh" lang="zh-CN">设备联网后，将手机重新连上互联网。</span><span class="en" lang="en">Once the device joins Wi-Fi, reconnect your phone to the internet.</span></li>
+<li><span class="zh" lang="zh-CN">打开平台并登录。在添加设备时输入屏幕上的六位激活码。</span><span class="en" lang="en">Sign in to the console. Add your device using the six-digit code on its screen.</span></li>
+<li><span class="zh" lang="zh-CN">绑定 Agent 后在设备上选择会话。语音通话需绑定支持语音的 Agent。</span><span class="en" lang="en">Bind an Agent, then select a conversation on the device. For calls, choose a voice-enabled Agent.</span></li>
+</ol>
+<a class="console" id="console" href="{{PLATFORM_URL}}" target="_blank" rel="noopener noreferrer"><span class="zh" lang="zh-CN">打开控制台</span><span class="en" lang="en">Open console</span></a>
+<p class="note tail"><span class="zh" lang="zh-CN">已激活的设备可直接上线。若无可选 Agent，请先在平台准备一个。</span><span class="en" lang="en">Activated devices may go straight online. If no Agent is available, set one up in the console.</span></p>
+</section>
+<noscript><p class="note tail"><span class="zh" lang="zh-CN">请在设备屏幕上查看联网进度。</span><span class="en" lang="en">Check connection progress on the device screen.</span></p></noscript>
+</main>
+<script>
+// Live progress (best-effort — the captive-portal browser may block fetch; the device connects regardless).
+function zh(){return !document.getElementById('lang').checked}
+var R={badpass:['密码错误或认证失败','Wrong password / auth failed'],notfound:['未找到该 WiFi','Network not found'],noip:['已连接热点，但未获取到 IP 地址','Joined the network, but no IP address received'],timeout:['连接超时，请重试或选择其他 WiFi','Connection timed out; retry or choose another network'],fail:['连接失败，请重试','Connection failed, please retry']};
+var last={state:'connecting'},finished=false;
+function render(){
+var s=last,title=['正在连接…','Connecting…'],message=['设备正在接入 WiFi，请保持本页打开。','The device is joining WiFi. Keep this page open.'];
+if(s.state==='connected'){title=['WiFi 已连接','WiFi connected'];message=['已接入 “'+(s.ssid||'')+'”，IP '+(s.ip||'')+'。请继续完成下方设备设置。','Joined "'+(s.ssid||'')+'", IP '+(s.ip||'')+'. Continue with device setup below.']}
+else if(s.state==='failed'){title=['连接失败','Connection failed'];message=R[s.reason]||R.fail}
+else if(s.state==='unknown'){title=['请查看设备状态','Check the device'];message=['暂时无法确认联网结果，手机可能已离开设备热点。请查看设备屏幕；若显示激活码或在线，请恢复手机联网并继续下方步骤。','WiFi result could not be confirmed; your phone may have left the setup hotspot. Check the device. If it shows a code or is online, restore phone internet and continue below.']}
+document.getElementById('t').textContent=title[zh()?0:1];
+document.getElementById('m').textContent=message[zh()?0:1];
+document.getElementById('sp').style.display=s.state==='connecting'?'block':'none';
+document.getElementById('retry').hidden=s.state!=='failed';
+}
+function finish(s){if(finished)return;finished=true;clearTimeout(deadline);last=s;render()}
+var deadline=setTimeout(function(){finish({state:'unknown'})},35000);
+function poll(){fetch('/status').then(function(r){return r.json()}).then(function(s){
+if(finished)return;
+if(s.state==='connected'||s.state==='failed')return finish(s);
+setTimeout(poll,1200)}).catch(function(){if(!finished)setTimeout(poll,1500)})}
+poll();
+</script>
+</body>
+</html>
