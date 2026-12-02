@@ -7,12 +7,15 @@
 static uint32_t now_ms;
 enum { FRAME_MS = 33, MOTION_FRAMES = 48 };
 static uint16_t framebuffer[UI_SIZE * UI_SIZE];
-#if defined(SUGARAT_NATIVE_AMOLED_UI)
 static uint16_t draw_buffer[UI_SIZE * UI_SIZE], draw_buffer_b[UI_SIZE * UI_SIZE];
+#if defined(SUGARAT_NATIVE_AMOLED_UI)
 static unsigned clicks;
 static home_action_t clicked_action;
 #else
-static uint16_t draw_buffer[UI_REACTOR_DRAW_SIZE * UI_REACTOR_DRAW_SIZE];
+static struct {
+    const uint8_t *pixels;
+    lv_area_t area;
+} pending_frame;
 static unsigned flush_count;
 #endif
 static unsigned flushed_pixels;
@@ -54,27 +57,70 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
         flushed_pixels += UI_SIZE * UI_SIZE;
         dirty = (lv_area_t){0, 0, UI_SIZE - 1, UI_SIZE - 1};
     }
+    lv_display_flush_ready(display);
 #else
+    (void)display;
+    require(!pending_frame.pixels, "Wait for the previous LCD transfer before queuing another");
+    pending_frame.pixels = pixels;
+    pending_frame.area = *area;
     ++flush_count;
     const int width = lv_area_get_width(area);
     const int height = lv_area_get_height(area);
-    const size_t stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
-    for (int y = 0; y < height; ++y) {
-        memcpy(framebuffer + (area->y1 + y) * UI_SIZE + area->x1,
-               pixels + y * stride, width * sizeof(*framebuffer));
-    }
     flushed_pixels += width * height;
     if (dirty.x1 > area->x1) dirty.x1 = area->x1;
     if (dirty.y1 > area->y1) dirty.y1 = area->y1;
     if (dirty.x2 < area->x2) dirty.x2 = area->x2;
     if (dirty.y2 < area->y2) dirty.y2 = area->y2;
 #endif
-    lv_display_flush_ready(display);
 }
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+static void wait_flush(lv_display_t *display)
+{
+    (void)display;
+    require(pending_frame.pixels != NULL, "An outstanding frame owns the LCD buffer");
+    const lv_area_t *area = &pending_frame.area;
+    const int width = lv_area_get_width(area);
+    const size_t stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
+    for (int y = 0; y < lv_area_get_height(area); ++y) {
+        memcpy(framebuffer + (area->y1 + y) * UI_SIZE + area->x1,
+               pending_frame.pixels + y * stride, width * sizeof(*framebuffer));
+    }
+    pending_frame.pixels = NULL;
+}
+
+static void check_full_frame_pipeline(lv_display_t *display, lv_obj_t *root)
+{
+    reset_stats();
+    lv_obj_invalidate(root);
+    lv_refr_now(display);
+    require(pending_frame.pixels && flush_count == 1 && flushed_pixels == UI_SIZE * UI_SIZE,
+            "Present a full screen in one submission");
+    const uint8_t *first = pending_frame.pixels;
+    const uint16_t previous_color = *(const uint16_t *)first;
+
+    reset_stats();
+    lv_obj_set_style_bg_color(root, UI_TEXT, 0);
+    lv_refr_now(display);
+    require(pending_frame.pixels && pending_frame.pixels != first && flush_count == 1 &&
+            flushed_pixels == UI_SIZE * UI_SIZE, "Render the next full screen into the other buffer");
+    require(framebuffer[0] == previous_color && *(const uint16_t *)pending_frame.pixels != previous_color,
+            "The previous frame remains intact until its LCD transfer finishes");
+    wait_flush(display);
+    lv_display_flush_ready(display);
+    lv_obj_set_style_bg_color(root, UI_BG, 0);
+}
+#endif
 static void advance(unsigned elapsed)
 {
     now_ms += elapsed;
     lv_refr_now(NULL); /* Advances real LVGL animation and renders it once. */
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    if (pending_frame.pixels) {
+        lv_display_t *display = lv_display_get_default();
+        wait_flush(display);
+        lv_display_flush_ready(display);
+    }
+#endif
 }
 static void save(const char *folder, const char *name)
 {
@@ -338,8 +384,9 @@ int main(int argc, char **argv)
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
     lv_display_set_buffers(display, draw_buffer, draw_buffer_b, sizeof(draw_buffer), LV_DISPLAY_RENDER_MODE_DIRECT);
 #else
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(display, draw_buffer, draw_buffer_b, sizeof(draw_buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(display, align_window, LV_EVENT_INVALIDATE_AREA, NULL);
+    lv_display_set_flush_wait_cb(display, wait_flush);
 #endif
     lv_display_set_flush_cb(display, flush);
     lv_obj_t *root = lv_screen_active();
@@ -349,6 +396,7 @@ int main(int argc, char **argv)
 #if defined(SUGARAT_NATIVE_AMOLED_UI)
     home_screen_t *screen = home_screen_create(root, clicked, NULL);
 #else
+    check_full_frame_pipeline(display, root);
     home_screen_t *screen = home_screen_create(root, NULL, NULL);
 #endif
     require(screen != NULL, "Create production home screen");

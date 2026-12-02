@@ -160,7 +160,7 @@ for ink, bg in contrast_pairs:
 assert min(ratios.values()) >= 4.5
 report = {"design": design, "lvgl": "9.2.2", "resolution": [size, size], "device_phases": len(states),
           "simulation_step_ms": 33, "gif_fps": 30,
-          "render_mode": "direct_full_transfer" if amoled else "partial",
+          "render_mode": "direct_full_transfer" if amoled else "partial_two_full_screen_buffers",
           "max_animation_flush_percent": maximum,
           "contrast": ratios, "checks": {"all_device_phases_rendered": True, "round_glass_safe": True,
           "listening_preserved_during_playback": True, "playback_changes_centre_only": True,
@@ -169,6 +169,8 @@ if not amoled:
     report["checks"]["settings_touch_navigation"] = True
     report["checks"]["display_only_core_and_shade_hangup"] = True
     report["checks"]["one_flush_per_reactor_update"] = True
+    report["checks"]["one_submission_per_full_screen"] = True
+    report["checks"]["double_buffer_transfer_ownership"] = True
     report["checks"]["control_center_shortcuts"] = True
     report["checks"]["control_center_grid_and_swipe_dismissal"] = True
     report["checks"]["listening_core_steady"] = True

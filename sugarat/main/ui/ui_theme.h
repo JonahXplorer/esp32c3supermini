@@ -107,8 +107,6 @@
 #define UI_REACTOR_LIGHT_ORIGIN ((UI_SIZE - UI_REACTOR_LIGHT_SIZE) / 2)
 #define UI_REACTOR_RING_SIZE    168
 #define UI_REACTOR_RING_ORIGIN  ((UI_SIZE - UI_REACTOR_RING_SIZE) / 2)
-/* Allow room for LVGL's invalidation border and the LCD's even-column alignment. */
-#define UI_REACTOR_DRAW_SIZE    (UI_REACTOR_LIGHT_SIZE + 4)
 #define UI_REACTOR_CORE_LISTEN  132
 #define UI_REACTOR_CORE_REPLY   182
 #define UI_REACTOR_RING_LISTEN  42

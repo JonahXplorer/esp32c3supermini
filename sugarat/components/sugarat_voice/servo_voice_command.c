@@ -86,34 +86,49 @@ static bool take_one_of(const char **text, const char *const *phrases, phrase_ma
     return false;
 }
 
-static servo_voice_command_t parse_chinese(const char *text)
+static bool take_chinese_target(const char **text)
 {
-    static const char *const wake[] = {"jarvis", "jervis", "service", "llaves", "贾维斯", "贾维丝", NULL};
+    static const char *const qualifiers[] = {"我的", "这个", "这块", "那个", "這個", "這塊", "那個", NULL};
+    static const char *const targets[] = {
+        "钢铁侠面罩", "鋼鐵俠面罩", "头盔面板", "头盔面罩", "頭盔面罩", "脸部面板",
+        "面具", "面罩", "面甲", "脸甲", "舵机",
+        "face plate", "faceplate", "visor", "mask", "servos", "servo", NULL,
+    };
+    const char *rest = *text;
+    (void)take_one_of(&rest, qualifiers, PREFIX);
+    if (!take_one_of(&rest, targets, PREFIX)) return false;
+    *text = rest;
+    return true;
+}
+
+static servo_voice_command_t parse_chinese(const char *text, bool question_mark)
+{
+    static const char *const wake[] = {"hey jarvis", "jarvis", "jervis", "service", "llaves", "贾维斯", "贾维丝", NULL};
     static const char *const requests[] = {
         "请帮我", "请帮忙", "能不能帮我", "可以帮我", "能帮我", "麻烦你帮我", "麻烦帮我", "帮我", "帮忙", "请", NULL,
     };
-    static const char *const targets[] = {
-        "头盔面板", "头盔面罩", "脸部面板", "面具", "面罩", "面甲", "脸甲", "舵机",
-        "face plate", "faceplate", "visor", "mask", "servos", "servo", NULL,
-    };
     static const char *const open_verbs[] = {
-        "抬起来", "抬起", "抬上去", "升起来", "升起", "掀起来", "掀开", "翻开", "打开", "开启", "开", NULL,
+        "抬起来", "抬起", "抬上去", "升起来", "升起", "掀起来", "掀开", "翻开",
+        "打开", "开启", "打開", "開啟", "开", "開", NULL,
     };
     static const char *const close_verbs[] = {
         "放下来", "放下", "降下来", "降下", "拉下来", "拉下", "翻下来",
-        "合上", "盖上", "扣上", "关闭", "关掉", "关上", "关", NULL,
+        "合上", "盖上", "扣上", "关闭", "关掉", "关上", "關閉", "關掉", "關上", "关", "關", NULL,
     };
     static const char *const request_end[] = {"可以吗", "好吗", "行吗", "吗", NULL};
 
     (void)take_one_of(&text, wake, PREFIX);
     const bool polite = take_one_of(&text, requests, PREFIX);
-    const bool target_first = take_phrase(&text, "把", PREFIX);
-    if (target_first && !take_one_of(&text, targets, PREFIX)) return SERVO_VOICE_NONE;
+    const bool has_ba = take_phrase(&text, "把", PREFIX);
+    const bool target_first = take_chinese_target(&text);
+    if (has_ba && !target_first) return SERVO_VOICE_NONE;
+    // With no explicit request, a target-first question may be asking for status.
+    if (target_first && question_mark && !has_ba && !polite) return SERVO_VOICE_NONE;
 
     const bool open = take_one_of(&text, open_verbs, PREFIX);
     if (!open && !take_one_of(&text, close_verbs, PREFIX)) return SERVO_VOICE_NONE;
     (void)take_phrase(&text, "一下", PREFIX);
-    if (!target_first && !take_one_of(&text, targets, PREFIX)) return SERVO_VOICE_NONE;
+    if (!target_first && !take_chinese_target(&text)) return SERVO_VOICE_NONE;
     (void)take_phrase(&text, "一下", PREFIX);
     (void)take_phrase(&text, "吧", PREFIX);
     if (polite) (void)take_one_of(&text, request_end, PREFIX);
@@ -148,11 +163,12 @@ static target_t take_english_target(const char **text)
         "both of the", "both the", "the two", "my two", "both", "two", "the", "my", "your", "our", "this", "that", "a", NULL,
     };
     static const char *const masks[] = {
-        "iron man helmet faceplate", "iron mans faceplate", "iron man faceplate", "iron man face plate",
+        "iron man helmet faceplate", "iron mans faceplate", "iron mans face plate", "iron mans visor", "iron mans mask",
+        "iron man faceplate", "iron man face plate",
         "iron man face mask", "iron man helmet visor", "iron man visor", "iron man mask",
         "ironman faceplate", "ironman face mask", "ironman visor", "ironman mask",
         "helmets face plate", "helmets faceplate", "helmet faceplate", "helmet face plate",
-        "helmet face mask", "helmets mask", "helmet mask",
+        "helmets face shield", "helmet face shield", "helmet face mask", "helmets mask", "helmet mask",
         "helmets visor", "helmet visor", "helmet shield", "helmet panel",
         "face plates", "face plate", "face plait", "face place", "face play", "face shield", "faceshield", "face mask",
         "face guard", "face cover",
@@ -274,7 +290,8 @@ servo_voice_command_t servo_voice_command_parse(const char *transcript)
 {
     char normalized[MAX_COMMAND_BYTES];
     if (!transcript || !normalize(transcript, normalized)) return SERVO_VOICE_NONE;
-    const servo_voice_command_t chinese = parse_chinese(normalized);
+    const bool question_mark = strchr(transcript, '?') || strstr(transcript, "？");
+    const servo_voice_command_t chinese = parse_chinese(normalized, question_mark);
     if (chinese != SERVO_VOICE_NONE) return chinese;
-    return parse_english(normalized, strchr(transcript, '?') || strstr(transcript, "？"));
+    return parse_english(normalized, question_mark);
 }

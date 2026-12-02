@@ -16,6 +16,7 @@
 #if !defined(SUGARAT_NATIVE_AMOLED_UI)
 #include "esp_wifi.h"
 #include "power.h"
+#include "screen_port.h"
 #endif
 
 enum { UI_TICK_MS = 15, VOICE_STATUS_US = 100000, WIFI_STATUS_US = 1000000, UI_STACK_BYTES = 8192 };
@@ -36,6 +37,9 @@ static void ui_task(void *context)
     };
     screen_update(&state);
     (void)screen_poll();
+#if !defined(SUGARAT_NATIVE_AMOLED_UI)
+    screen_port_wait_idle();
+#endif
     ESP_ERROR_CHECK(sugarat_display_light(state.settings.brightness));
     sugarat_speaker_set_volume(state.settings.volume);
 
@@ -49,6 +53,7 @@ static void ui_task(void *context)
     while (true) {
 #if !defined(SUGARAT_NATIVE_AMOLED_UI)
         if (sugarat_power_off_requested()) {
+            screen_port_wait_idle();
             ESP_ERROR_CHECK_WITHOUT_ABORT(device_settings_save(state.settings));
             sugarat_voice_end_call();
             const esp_err_t stopped = esp_wifi_stop();
